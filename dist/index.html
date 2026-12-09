@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#20342c" />
+    <meta
+      name="description"
+      content="Tiny World — a tiny floating island you can explore, plant, weather and wander inside."
+    />
+    <title>Tiny World · a floating island at the edge of evening</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,300;1,9..144,400&family=Nunito:wght@300;400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script type="module" crossorigin src="./assets/index-PpBgF8TP.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-B2izEZE2.css">
+  </head>
+  <body>
+    <div id="app">
+      <main id="scene" aria-label="A tiny floating island. Drag to orbit, scroll to zoom."></main>
+      <div class="vignette" aria-hidden="true"></div>
+      <div class="grain" aria-hidden="true"></div>
+
+      <header class="masthead">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <span class="brand-mark-diamond"></span>
+          </span>
+          <span class="brand-copy">
+            <span class="brand-title">Tiny World</span>
+            <span class="brand-sub">a floating island at the edge of evening</span>
+          </span>
+        </div>
+
+        <nav class="top-actions" aria-label="Island controls">
+          <button
+            id="relics-btn"
+            class="pill-btn relics-btn"
+            type="button"
+            aria-expanded="false"
+            aria-controls="relics-panel"
+            title="The island's hidden keepsakes"
+          >
+            <span class="relic-star" aria-hidden="true">✦</span>
+            <span class="relic-label">Relics</span>
+            <span id="relic-count" class="relic-count">0/5</span>
+          </button>
+          <button id="help-btn" class="icon-btn" type="button" aria-label="How to wander" title="How to wander">
+            <span aria-hidden="true">?</span>
+          </button>
+          <button
+            id="reset-btn"
+            class="icon-btn reset-btn"
+            type="button"
+            aria-label="Reset the island to its first evening"
+            title="Return the island to its first evening"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path
+                d="M4.6 9.2A7.6 7.6 0 1 1 4.9 15M4.6 4.8v4.7h4.7"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+        </nav>
+      </header>
+
+      <aside class="time-panel" aria-label="Time and weather">
+        <div class="time-head">
+          <span class="eyebrow">The light</span>
+          <span id="time-label" class="time-label">Golden hour</span>
+        </div>
+        <div class="clock-row">
+          <span id="clock" class="clock">17:05</span>
+          <button id="auto-btn" class="auto-btn on" type="button" aria-pressed="true">
+            <span class="auto-dot" aria-hidden="true"></span>
+            <span id="auto-label">Cycle: on</span>
+          </button>
+        </div>
+        <input
+          id="time-range"
+          class="time-range"
+          type="range"
+          min="0"
+          max="24"
+          step="0.05"
+          value="17.05"
+          aria-label="Time of day"
+        />
+
+        <div class="weather-block">
+          <span class="eyebrow">Weather</span>
+          <div class="weather-row" role="group" aria-label="Choose the weather">
+            <button class="weather-btn active" type="button" data-weather="sunny" aria-pressed="true">
+              <span class="weather-glyph" aria-hidden="true">☀</span>
+              <span>Sunny</span>
+            </button>
+            <button class="weather-btn" type="button" data-weather="rainy" aria-pressed="false">
+              <span class="weather-glyph" aria-hidden="true">☂</span>
+              <span>Rainy</span>
+            </button>
+            <button class="weather-btn" type="button" data-weather="snowy" aria-pressed="false">
+              <span class="weather-glyph" aria-hidden="true">❄</span>
+              <span>Snowy</span>
+            </button>
+            <button class="weather-btn" type="button" data-weather="stormy" aria-pressed="false">
+              <span class="weather-glyph" aria-hidden="true">ϟ</span>
+              <span>Stormy</span>
+            </button>
+          </div>
+          <p id="weather-blurb" class="weather-blurb">Sunshine and a soft breeze.</p>
+        </div>
+      </aside>
+
+      <p id="hint" class="hint">
+        Drag to orbit · scroll to zoom · click a cottage to step inside
+      </p>
+
+      <div class="tool-dock" role="group" aria-label="Choose what to do">
+        <button class="tool-btn active" type="button" data-tool="explore" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="7.2" fill="none" stroke="currentColor" stroke-width="1.5" />
+            <path d="M12 4.8v2M12 17.2v2M4.8 12h2M17.2 12h2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <circle cx="12" cy="12" r="2" fill="currentColor" />
+          </svg>
+          <span>Explore</span>
+        </button>
+        <button class="tool-btn" type="button" data-tool="tree" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M12 3.6 7.1 10h2.4L6 15.3h4.2L8.6 19h6.8l-1.6-3.7H18L14.5 10h2.4Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+            <path d="M12 18.8v2.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+          <span>Tree</span>
+        </button>
+        <button class="tool-btn" type="button" data-tool="flower" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M12 12c-4 0-5.2-2.5-3.7-4.2C9.9 6 11.5 7.1 12 9.2c.5-2.1 2.1-3.2 3.7-1.4C17.2 9.5 16 12 12 12Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+            <path d="M12 12c0 4-2.5 5.2-4.2 3.7C6 14.1 7.1 12.5 9.2 12c-2.1-.5-3.2-2.1-1.4-3.7C9.5 6.8 12 8 12 12Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+            <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+            <path d="M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+          <span>Flowers</span>
+        </button>
+        <button class="tool-btn" type="button" data-tool="house" aria-pressed="false" aria-label="Build a house">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M4.4 11.2 12 4.8l7.6 6.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+            <path d="M6.4 10.1v9h11.2v-9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+            <path d="M9.9 19.1v-4.8h4.2v4.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+            <path d="M15.9 5.9V3.9h1.7v3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+          </svg>
+          <span>House</span>
+        </button>
+        <button class="tool-btn" type="button" data-tool="grass" aria-pressed="false" aria-label="Plant grass">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M7.4 19.2c0-4.3.8-7.3 2.8-10M12 19.2c0-4.8.4-8 0-12M16.6 19.2c0-3.4-.7-6.3-2.4-8.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <path d="M4.4 19.4c3.1-1 11.3-1 15.2 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+          <span>Grass</span>
+        </button>
+        <button class="tool-btn tool-btn--remove" type="button" data-tool="remove" aria-pressed="false" aria-label="Remove houses, trees or grass">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M5.4 7.2h13.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <path d="M9.2 7.2V5.4h5.6v1.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+            <path d="M7 7.2l.9 11.1h8.2L17 7.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+            <path d="M10.2 10.4v5M13.8 10.4v5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+          <span>Remove</span>
+        </button>
+      </div>
+
+      <div id="tooltip" class="tooltip" hidden role="status" aria-live="polite"></div>
+      <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+      <div id="panel-scrim" class="panel-scrim" hidden></div>
+
+      <aside id="relics-panel" class="relics-panel" aria-hidden="true" aria-label="The island's hidden relics">
+        <div class="relic-top">
+          <span class="eyebrow">The island's keepsakes</span>
+          <button id="relics-close" class="icon-btn ghost" type="button" aria-label="Close relics panel">×</button>
+        </div>
+        <h2 class="relic-heading">Five little relics</h2>
+        <p class="relic-intro">
+          Something small is hiding in each corner of the island. Follow the clues, look closely, and click what glows.
+        </p>
+        <ul id="relic-list" class="relic-list"></ul>
+        <p class="relic-foot">Found relics stay in this panel. Resetting the island hides them again.</p>
+      </aside>
+
+      <div id="help-modal" class="modal help-modal" hidden>
+        <div class="modal-card help-card" role="dialog" aria-modal="true" aria-labelledby="help-title">
+          <button class="modal-close" type="button" data-close-help aria-label="Close the guide">×</button>
+          <span class="eyebrow">A small guide</span>
+          <h2 id="help-title" class="modal-title">How to wander</h2>
+          <p class="modal-lede">
+            There is no goal here, only a little place to keep. Still, a few things are worth knowing.
+          </p>
+          <div class="help-grid">
+            <div class="help-item">
+              <span class="help-glyph" aria-hidden="true">↻</span>
+              <h3>Look around</h3>
+              <p>Drag the island to orbit. Scroll or pinch to move closer. The view is yours.</p>
+            </div>
+            <div class="help-item">
+              <span class="help-glyph" aria-hidden="true">⌂</span>
+              <h3>Go inside</h3>
+              <p>Click any cottage. Each one has a room, small things to touch, and a fire to sit by.</p>
+            </div>
+            <div class="help-item">
+              <span class="help-glyph" aria-hidden="true">❧</span>
+              <h3>Grow something</h3>
+              <p>Choose Tree or Flowers, then click open grass. Explore mode also plants wildflowers.</p>
+            </div>
+            <div class="help-item">
+              <span class="help-glyph" aria-hidden="true">✦</span>
+              <h3>Find the relics</h3>
+              <p>Five keepsakes are hidden about the island. Keep an eye out for a soft glow.</p>
+            </div>
+            <div class="help-item">
+              <span class="help-glyph" aria-hidden="true">☁</span>
+              <h3>Move a cloud</h3>
+              <p>Drag a cloud across the sky. Give it a nudge and it will keep drifting on its own.</p>
+            </div>
+            <div class="help-item">
+              <span class="help-glyph" aria-hidden="true">☀</span>
+              <h3>Change the hour</h3>
+              <p>Let the daylight cycle, scrub the slider, or call up rain, snow and thunder.</p>
+            </div>
+          </div>
+          <div class="help-actions">
+            <button class="btn-primary" type="button" data-close-help>Back to the island</button>
+            <span class="help-note">Everything resets from the ↺ button.</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="loading" class="loading">
+        <div class="loading-sky" aria-hidden="true"></div>
+        <div class="loading-inner">
+          <div class="loading-island" aria-hidden="true">
+            <span class="li-cloud li-cloud-a"></span>
+            <span class="li-cloud li-cloud-b"></span>
+            <span class="li-grass"></span>
+            <span class="li-grass li-grass-b"></span>
+            <span class="li-tree"></span>
+            <span class="li-house"></span>
+            <span class="li-rock"></span>
+            <span class="li-spark"></span>
+          </div>
+          <span class="eyebrow light">Tiny World</span>
+          <h1 class="loading-title">Waking the island</h1>
+          <p class="loading-copy">Growing hills, filling the pond, lighting the windows…</p>
+          <div class="loading-track" role="progressbar" aria-label="Loading the island">
+            <div id="loading-fill" class="loading-fill"></div>
+          </div>
+        </div>
+        <p class="loading-foot">Best wandered with sound off and curiosity on.</p>
+      </div>
+
+      <div id="interior-modal" class="interior-modal" hidden>
+        <div class="interior-backdrop"></div>
+        <div class="interior-shell" role="dialog" aria-modal="true" aria-labelledby="interior-title">
+          <header class="interior-top">
+            <div class="interior-heading">
+              <span id="interior-kicker" class="eyebrow light">Inside the village</span>
+              <h2 id="interior-title" class="interior-title">Hazel Cottage</h2>
+              <p id="interior-subtitle" class="interior-subtitle">a warm little burrow</p>
+            </div>
+            <button id="interior-close" class="icon-btn interior-close" type="button" aria-label="Close the room and return outside">
+              <span aria-hidden="true">×</span>
+            </button>
+          </header>
+
+          <div class="interior-stage">
+            <canvas id="interior-canvas" aria-label="A three-dimensional room interior. Drag to look around and click objects to interact."></canvas>
+            <div id="interior-loading" class="interior-loading">
+              <span class="interior-spinner" aria-hidden="true"></span>
+              <p>Opening the door…</p>
+            </div>
+            <div id="interior-tooltip" class="interior-tooltip" hidden></div>
+            <p class="interior-drag-hint">Drag to look around · scroll to lean in · click what glows</p>
+          </div>
+
+          <footer class="interior-bottom">
+            <p id="interior-hint" class="interior-hint">Looking around…</p>
+            <div id="interior-actions" class="interior-actions" role="group" aria-label="Things to do in the room"></div>
+          </footer>
+        </div>
+      </div>
+    </div>
+
+  </body>
+</html>

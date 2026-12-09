@@ -1,0 +1,313 @@
+import * as THREE from 'three';
+
+/**
+ * Adds a soft snow dusting on upward-facing surfaces.
+ * Returns the shared uniform object so weather can animate it.
+ */
+export function addSnowShader(material, initial = 0) {
+  const snowUniform = { value: initial };
+  material.userData.snowUniform = snowUniform;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uSnow = snowUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying float vSnowUp;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vSnowUp = normal.y;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uSnow;
+        varying float vSnowUp;`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          float snowMask = smoothstep(0.1, 0.72, vSnowUp) * uSnow;
+          vec3 snowColor = vec3(0.86, 0.92, 0.98);
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowColor, snowMask * 0.9);
+        }`
+      );
+  };
+  material.customProgramCacheKey = () => 'tinysnow';
+  return snowUniform;
+}
+
+export function createWaterMaterial({
+  skyColor = new THREE.Color('#cfe3e8'),
+  waterColor = new THREE.Color('#4ea3a0'),
+  deepColor = new THREE.Color('#1f5f6d'),
+  sunColor = new THREE.Color('#ffedc0'),
+} = {}) {
+  const uniforms = THREE.UniformsUtils.merge([
+    THREE.UniformsLib.fog,
+    {
+      uTime: { value: 0 },
+      uSky: { value: skyColor.clone() },
+      uWater: { value: waterColor.clone() },
+      uDeep: { value: deepColor.clone() },
+      uSunColor: { value: sunColor.clone() },
+      uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.2).normalize() },
+      uOpacity: { value: 0.82 },
+      uShoreFoam: { value: 1 },
+      uWaves: { value: 1 },
+      uRain: { value: 0 },
+      uSeed: { value: Math.random() * 10 },
+    },
+  ]);
+
+  const vertexShader = /* glsl */ `
+    #include <fog_pars_vertex>
+    uniform float uTime;
+    uniform float uWaves;
+    uniform float uSeed;
+    varying vec2 vUv;
+    varying vec3 vWorldPos;
+    varying vec3 vNormalW;
+    varying float vWave;
+
+    void main() {
+      vUv = uv;
+      vec3 p = position;
+      float phaseX = p.x * 2.8 + uTime * 1.4 + uSeed;
+      float phaseY = p.y * 2.2 + uTime * 1.1;
+      float w1 = sin(phaseX) * cos(phaseY);
+      float w2 = sin((p.x + p.y) * 4.6 - uTime * 2.2) * 0.35;
+      float wave = (w1 + w2) * 0.032 * uWaves;
+      p.z += wave;
+      vWave = wave;
+
+      float dx = cos(phaseX) * cos(phaseY) * 2.8 * 0.032 * uWaves;
+      float dy = -sin(phaseX) * sin(phaseY) * 2.2 * 0.032 * uWaves;
+      vec3 localN = normalize(vec3(-dx, -dy, 1.0));
+      vNormalW = normalize(normalMatrix * localN);
+
+      vec4 worldPosition = modelMatrix * vec4(p, 1.0);
+      vWorldPos = worldPosition.xyz;
+      vec4 mvPosition = viewMatrix * worldPosition;
+      gl_Position = projectionMatrix * mvPosition;
+
+      #include <fog_vertex>
+    }
+  `;
+
+  const fragmentShader = /* glsl */ `
+    #include <fog_pars_fragment>
+    uniform float uTime;
+    uniform vec3 uSky;
+    uniform vec3 uWater;
+    uniform vec3 uDeep;
+    uniform vec3 uSunColor;
+    uniform vec3 uSunDir;
+    uniform float uOpacity;
+    uniform float uShoreFoam;
+    uniform float uRain;
+    uniform float uSeed;
+    varying vec2 vUv;
+    varying vec3 vWorldPos;
+    varying vec3 vNormalW;
+    varying float vWave;
+
+    float hash(vec2 p) {
+      return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+    }
+
+    float noise(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+                 mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+    }
+
+    void main() {
+      vec3 viewDir = normalize(cameraPosition - vWorldPos);
+      vec3 normal = normalize(vNormalW);
+      float fresnel = pow(1.0 - clamp(dot(viewDir, normal), 0.0, 1.0), 2.4);
+
+      float sparks = 0.0;
+      for (int i = 0; i < 2; i++) {
+        vec2 p = vWorldPos.xz * (2.0 + float(i) * 1.7) + vec2(uTime * 0.16, uTime * 0.11);
+        vec2 cell = floor(p * 3.0);
+        vec2 local = fract(p * 3.0) - 0.5;
+        float rnd = hash(cell + float(i) * 17.0 + uSeed);
+        float twinkle = smoothstep(0.0, 1.0, sin(uTime * (1.2 + rnd) + rnd * 6.28) * 0.5 + 0.5);
+        sparks += smoothstep(0.12, 0.0, length(local)) * twinkle * step(0.72, rnd);
+      }
+
+      // Long, dragged brushstrokes of current across the pond.
+      float currentA = noise(vWorldPos.xz * vec2(1.2, 2.4) + vec2(uTime * 0.045, uTime * 0.02));
+      float currentB = noise(vWorldPos.xz * vec2(4.2, 8.0) - vec2(uTime * 0.07, uTime * 0.03));
+      float stroke = smoothstep(0.52, 0.86, currentA * 0.72 + currentB * 0.4);
+      float glint = smoothstep(0.9, 1.0, currentB) * 0.2;
+
+      vec3 base = mix(uDeep, uWater, smoothstep(0.0, 0.9, fresnel + vWave * 4.0 + 0.15));
+      base = mix(base, uSky, fresnel * 0.9);
+      base = mix(base, uWater * 1.28 + vec3(0.03, 0.05, 0.04), stroke * 0.2);
+      base += sparks * vec3(0.9, 0.98, 1.0) * 0.35;
+      base += glint * uSunColor * 0.1;
+
+      vec3 halfDir = normalize(uSunDir + viewDir);
+      float spec = pow(max(dot(normal, halfDir), 0.0), 120.0);
+      base += spec * uSunColor * 0.8;
+
+      float foam = 0.0;
+      float edge = smoothstep(0.34, 0.5, length(vUv - 0.5));
+      foam += edge * 0.25 * uShoreFoam;
+
+      float rainRipples = 0.0;
+      for (int i = 0; i < 3; i++) {
+        vec2 scaled = vWorldPos.xz * (6.0 + float(i) * 2.2);
+        vec2 cell = floor(scaled);
+        vec2 f = fract(scaled) - 0.5;
+        float rnd = hash(cell + float(i) * 31.0 + uSeed);
+        float cycle = fract(uTime * 0.7 + rnd);
+        rainRipples += smoothstep(0.05, 0.0, abs(length(f) - cycle * 0.42)) * (1.0 - cycle) * step(0.5, rnd);
+      }
+      foam += rainRipples * uRain * 0.22;
+
+      float alpha = (0.62 + fresnel * 0.34) * uOpacity;
+      alpha = clamp(alpha + foam * 0.18, 0.0, 1.0);
+      gl_FragColor = vec4(base + foam * vec3(0.85, 0.95, 0.95), alpha);
+
+      #include <fog_fragment>
+    }
+  `;
+
+  return new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader,
+    fragmentShader,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: true,
+  });
+}
+
+export function createWaterfallMaterial({
+  color = new THREE.Color('#d9f4f4'),
+  deep = new THREE.Color('#7ac8cf'),
+  top = new THREE.Color('#8fd6d8'),
+} = {}) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: color.clone() },
+      uDeep: { value: deep.clone() },
+      uTop: { value: top.clone() },
+      uOpacity: { value: 1 },
+      uSpeed: { value: 1 },
+      uSeed: { value: Math.random() * 10 },
+      uNight: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 world = modelMatrix * vec4(position, 1.0);
+        vWorldPos = world.xyz;
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform vec3 uDeep;
+      uniform vec3 uTop;
+      uniform float uOpacity;
+      uniform float uSpeed;
+      uniform float uSeed;
+      uniform float uNight;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
+                   mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+      }
+
+      void main() {
+        float t = uTime * uSpeed;
+        // Stretched along the fall: the sheet is made of long, fast threads,
+        // with finer droplets riding on top of them.
+        float flow = vUv.y * 8.5 - t * 3.4 + uSeed;
+        float bands = noise(vec2(vUv.x * 10.0, flow));
+        float bands2 = noise(vec2(vUv.x * 31.0 - 2.0, flow * 2.5 + 4.0));
+        float threads = smoothstep(0.32, 0.9, bands * 0.7 + bands2 * 0.45);
+        float foam = smoothstep(0.6, 0.95, bands2 * 0.62 + bands * 0.5);
+        float edge = smoothstep(0.0, 0.065, vUv.x) * smoothstep(1.0, 0.935, vUv.x);
+        float fade = smoothstep(0.0, 0.018, vUv.y) * smoothstep(1.0, 0.68, vUv.y);
+        float centre = 1.0 - abs(vUv.x - 0.5) * 2.0;
+        // The first hand-span of the fall keeps the colour of the stream so
+        // the lip reads as one body of water, then aeration whitens it.
+        float head = 1.0 - smoothstep(0.02, 0.24, vUv.y);
+        vec3 col = mix(uDeep, uColor, 0.28 + threads * 0.5 + centre * 0.1);
+        col = mix(col, uTop, head * 0.72 + centre * 0.04);
+        vec3 foamColor = mix(vec3(0.95, 0.995, 0.995), vec3(0.46, 0.62, 0.69), uNight);
+        col = mix(col, foamColor, foam * (0.3 + centre * 0.22) + head * 0.14);
+        col *= 0.8 + centre * 0.24 + head * 0.06;
+        col = mix(col, col * vec3(0.52, 0.68, 0.8), uNight);
+        float alpha = edge * fade * (0.5 + threads * 0.32 + foam * 0.3 + centre * 0.1) * uOpacity;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+}
+
+export function createStarMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uPixelRatio: { value: 1 },
+    },
+    vertexShader: /* glsl */ `
+      attribute float aSize;
+      attribute float aPhase;
+      varying float vAlpha;
+      uniform float uTime;
+      uniform float uPixelRatio;
+      void main() {
+        vec3 p = position;
+        float twinkle = 0.72 + 0.28 * sin(uTime * 1.4 + aPhase * 6.283);
+        vAlpha = twinkle;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_PointSize = aSize * uPixelRatio * (124.0 / -mv.z) * twinkle;
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uOpacity;
+      varying float vAlpha;
+      void main() {
+        vec2 d = gl_PointCoord - 0.5;
+        float dist = length(d);
+        float core = smoothstep(0.5, 0.0, dist);
+        float glow = smoothstep(0.5, 0.08, dist);
+        float alpha = (core * 0.85 + glow * 0.35) * vAlpha * uOpacity;
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(vec3(0.92, 0.95, 1.0), alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+}
