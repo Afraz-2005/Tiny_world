@@ -109,9 +109,9 @@ function createStreamMaterial() {
         base = mix(base, uSky, 0.16 + 0.06 * n);
         vec3 col = base * (0.9 + centre * 0.12);
         col = mix(col, hi, stripe * 0.22 + edgeFoam * 0.18 + sparkle * 0.85 + streak * 0.55);
-        col = mix(col, foamCol, lip * (0.2 + stripe * 0.22) + spill * 0.4 + edgeFoam * 0.05);
+        col = mix(col, foamCol, lip * (0.12 + stripe * 0.14) + spill * 0.28 + edgeFoam * 0.05);
         col += uSun * stripe * 0.04 * (1.0 - uNight * 0.8);
-        float alpha = (0.7 + stripe * 0.12 + edgeFoam * 0.12 + lip * 0.22 + spill * 0.12) * uOpacity;
+        float alpha = (0.7 + stripe * 0.12 + edgeFoam * 0.12 + lip * 0.18 + spill * 0.1) * uOpacity;
         alpha *= mouth;
         // Feather the banks so the water sinks into the soil rather than
         // ending on a cut-out edge.

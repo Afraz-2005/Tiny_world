@@ -254,11 +254,11 @@ export function createWaterfallMaterial({
         float centre = 1.0 - abs(vUv.x - 0.5) * 2.0;
         // The first hand-span of the fall keeps the colour of the stream so
         // the lip reads as one body of water, then aeration whitens it.
-        float head = 1.0 - smoothstep(0.02, 0.24, vUv.y);
+        float head = 1.0 - smoothstep(0.02, 0.2, vUv.y);
         vec3 col = mix(uDeep, uColor, 0.28 + threads * 0.5 + centre * 0.1);
-        col = mix(col, uTop, head * 0.72 + centre * 0.04);
+        col = mix(col, uTop, head * 0.5 + centre * 0.04);
         vec3 foamColor = mix(vec3(0.95, 0.995, 0.995), vec3(0.46, 0.62, 0.69), uNight);
-        col = mix(col, foamColor, foam * (0.3 + centre * 0.22) + head * 0.14);
+        col = mix(col, foamColor, foam * (0.3 + centre * 0.22) + head * 0.08);
         col *= 0.8 + centre * 0.24 + head * 0.06;
         col = mix(col, col * vec3(0.52, 0.68, 0.8), uNight);
         float alpha = edge * fade * (0.5 + threads * 0.32 + foam * 0.3 + centre * 0.1) * uOpacity;

@@ -35,8 +35,8 @@ export const WATERFALL_TOP = {
 // The stream does not stop dead at the brink: it rolls over a rounded sill
 // before it lets go. These describe that spillway so the stream and the fall
 // can share the same end point and the same tangent.
-export const CREST_OUT = 0.34;
-export const CREST_ANGLE = 1.0;
+export const CREST_OUT = 0.24;
+export const CREST_ANGLE = 0.95;
 export const CREST_DROP = CREST_OUT * Math.tan(CREST_ANGLE / 2);
 
 export const VILLAGE = {
