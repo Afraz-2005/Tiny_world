@@ -109,6 +109,7 @@ async function boot() {
     vegetation = new Vegetation({ terrain, lowPower });
     engine.scene.add(vegetation.root);
     island.attachTreeSource(vegetation);
+    vegetation.plantFloatingGrass(island.floatingGrassSpots);
     clouds = new Clouds({ lowPower });
     engine.scene.add(clouds.group);
     ui.setLoadingProgress(0.57);
@@ -360,6 +361,8 @@ function loop(now) {
       rain: state.rain,
       night: state.night,
       time: elapsed,
+      freeze: state.snow,
+      snow: state.snow,
     });
     terrain.update(dt, elapsed);
     terrain.snowUniform.value = state.snow;
@@ -391,6 +394,8 @@ function loop(now) {
     rain: state.rain,
     night: state.night,
     time: elapsed,
+    freeze: state.snow,
+    snow: state.snow,
   });
   terrain.update(dt, elapsed);
   terrain.snowUniform.value = state.snow;
@@ -404,7 +409,7 @@ function loop(now) {
   collectibles.update(dt, elapsed, state);
   wildlife.update(dt, elapsed, state);
   effects.update(dt);
-  island.update(dt, elapsed, { wind: state.wind });
+  island.update(dt, elapsed, { wind: state.wind, snow: state.snow });
   if (interactions) interactions.update(dt);
 
   engine.update(dt);

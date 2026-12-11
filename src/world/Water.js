@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { POND, STREAM, STREAM_POINTS, WATERFALL_TOP, WATERFALL_DIR, CREST_OUT, CREST_DROP, CREST_ANGLE, TAU_CONST, streamHeight } from './Layout.js';
 import { terrainHeight } from './heightfield.js';
-import { createWaterMaterial, createWaterfallMaterial } from '../utils/shaders.js';
+import { createWaterMaterial, createWaterfallMaterial, addSnowShader } from '../utils/shaders.js';
 import { glowTexture, softDotTexture } from '../utils/textures.js';
 import { stoneTexture, koiTexture } from '../utils/brushTextures.js';
 import { mulberry32, damp, clamp, smoothstep, TAU } from '../utils/math.js';
@@ -52,6 +52,7 @@ function createStreamMaterial() {
       uSky: { value: new THREE.Color('#cfe3e8') },
       uSun: { value: new THREE.Color('#fff1c6') },
       uRain: { value: 0 },
+      uFreeze: { value: 0 },
       uOpacity: { value: 0.9 },
       uNight: { value: 0 },
     },
@@ -72,6 +73,7 @@ function createStreamMaterial() {
       uniform vec3 uSky;
       uniform vec3 uSun;
       uniform float uRain;
+      uniform float uFreeze;
       uniform float uOpacity;
       uniform float uNight;
       varying vec2 vUv;
@@ -111,8 +113,24 @@ function createStreamMaterial() {
         col = mix(col, hi, stripe * 0.22 + edgeFoam * 0.18 + sparkle * 0.85 + streak * 0.55);
         col = mix(col, foamCol, lip * (0.12 + stripe * 0.14) + spill * 0.28 + edgeFoam * 0.05);
         col += uSun * stripe * 0.04 * (1.0 - uNight * 0.8);
+
+        // Ice closes the channel: the current stops, the brushwork flattens
+        // into a pale lid with a few frost cracks.
+        float ice = smoothstep(0.08, 0.82, uFreeze);
+        float iceMottle = noise(vWorld.xz * 4.0) * 0.6 + noise(vWorld.xz * 13.0) * 0.4;
+        float crack = smoothstep(0.8, 0.92, noise(vWorld.xz * 2.4 + 6.0));
+        vec3 iceCol = mix(vec3(0.68, 0.79, 0.85), vec3(0.92, 0.96, 0.98), iceMottle);
+        iceCol *= 1.0 - uNight * 0.42;
+        col = mix(col, iceCol, ice * 0.95);
+        col += vec3(0.1, 0.12, 0.13) * crack * ice;
+        stripe *= 1.0 - ice;
+        edgeFoam *= 1.0 - ice;
+        lip *= 1.0 - ice;
+        spill *= 1.0 - ice;
+
         float alpha = (0.7 + stripe * 0.12 + edgeFoam * 0.12 + lip * 0.18 + spill * 0.1) * uOpacity;
         alpha *= mouth;
+        alpha = mix(alpha, 0.98, ice);
         // Feather the banks so the water sinks into the soil rather than
         // ending on a cut-out edge.
         float edgeSoft = smoothstep(0.0, 0.075, min(vUv.x, 1.0 - vUv.x));
@@ -289,7 +307,7 @@ export class Water {
     arc.rotation.x = -Math.PI / 2;
     arc.position.set(POND.x, POND.waterY + 0.04, POND.z);
     arc.renderOrder = 3;
-    this.foamMats.push({ mat: foamMat, base: foamMat.color.clone() });
+    this.foamMats.push({ mat: foamMat, base: foamMat.color.clone(), baseOpacity: foamMat.opacity });
     this.group.add(arc);
     this.outletArc = arc;
 
@@ -304,7 +322,7 @@ export class Water {
         depthWrite: false,
       });
       const dab = new THREE.Mesh(new THREE.CircleGeometry(0.06 + this.random() * 0.08, 8), dabMat);
-      this.foamMats.push({ mat: dabMat, base: dabMat.color.clone() });
+      this.foamMats.push({ mat: dabMat, base: dabMat.color.clone(), baseOpacity: dabMat.opacity });
       dab.rotation.x = -Math.PI / 2;
       dab.position.set(POND.x + Math.cos(a) * r, POND.waterY + 0.038, POND.z + Math.sin(a) * r);
       dab.scale.y = 0.55;
@@ -580,6 +598,7 @@ export class Water {
     const front = new THREE.Mesh(makeRibbon({ widthScale: 0.855, outward: 0 }), matFront);
     front.renderOrder = 4;
     this.group.add(front);
+    this.waterfallMeshes = [back, front];
 
     // Wet boulders frame the brink without cutting a bar across the falling
     // water. They sit a little downstream of the sill so the spill stays open.
@@ -634,6 +653,7 @@ export class Water {
   buildShoreDetails() {
     const lilyMat = new THREE.MeshStandardMaterial({ color: '#5e8a4e', roughness: 0.9, side: THREE.DoubleSide });
     const lotusMat = new THREE.MeshStandardMaterial({ color: '#f1c3cf', roughness: 0.8, emissive: '#4f1c2b', emissiveIntensity: 0.15 });
+    this.lilyMeshes = [];
     for (let i = 0; i < 10; i++) {
       const a = this.random() * TAU;
       const r = 0.65 + this.random() * 1.15;
@@ -642,6 +662,7 @@ export class Water {
       pad.rotation.z = this.random() * TAU;
       pad.position.set(POND.x + Math.cos(a) * r, POND.waterY + 0.032, POND.z + Math.sin(a) * r);
       this.group.add(pad);
+      this.lilyMeshes.push(pad);
       if (i < 4) {
         const lotus = new THREE.Group();
         for (let p = 0; p < 5; p++) {
@@ -653,6 +674,7 @@ export class Water {
         }
         lotus.position.copy(pad.position);
         this.group.add(lotus);
+        this.lilyMeshes.push(lotus);
       }
     }
 
@@ -689,6 +711,8 @@ export class Water {
       );
       mesh.castShadow = true;
       this.group.add(mesh);
+      this.reedMesh = mesh;
+      this.reedBaseColors = merged.attributes.color.array.slice();
     }
     if (tips.length) {
       const tipMerged = mergeGeometries(tips, false);
@@ -704,6 +728,12 @@ export class Water {
     // A few mossy boulders at the waterline.
     const rockMat = new THREE.MeshStandardMaterial({ color: '#7b7462', roughness: 1, flatShading: true });
     const mossMat = new THREE.MeshStandardMaterial({ color: '#719354', roughness: 1 });
+    // Winter moss dulls to a cold grey-green and takes a thin cap of snow.
+    this.mossSnow = addSnowShader(mossMat, 0, {
+      mode: 'pine',
+      snowColor: '#dfeaf2',
+      strength: 0.5,
+    });
     for (let i = 0; i < 7; i++) {
       const a = this.random() * TAU;
       const r = POND.radius + 0.1 + this.random() * 0.8;
@@ -965,33 +995,67 @@ export class Water {
     this.group.add(this.spray);
   }
 
-  sync({ skyColor, sunColor, sunDir, rain = 0, night = 0, time = 0 }) {
+  sync({ skyColor, sunColor, sunDir, rain = 0, night = 0, time = 0, freeze = 0, snow = 0 }) {
     this.nightLevel = night;
+    // Ice builds once the snow has settled; the koi and the falling water
+    // withdraw well before the lid is fully closed so there is no sudden pop.
+    const ice = clamp((freeze - 0.12) / 0.6, 0, 1);
+    const openWater = 1 - smoothstep(0.18, 0.62, freeze);
+    this.freezeLevel = ice;
     if (this.pondMaterial) {
       const u = this.pondMaterial.uniforms;
       u.uTime.value = time;
       u.uSky.value.copy(skyColor);
       u.uSunColor.value.copy(sunColor);
       u.uSunDir.value.copy(sunDir).normalize();
-      u.uRain.value = rain;
-      u.uWater.value.setHSL(0.49, 0.4 - night * 0.12, 0.48 - night * 0.18);
-      u.uDeep.value.setHSL(0.54, 0.5 - night * 0.18, 0.26 - night * 0.1);
-      u.uOpacity.value = 0.79;
+      u.uRain.value = rain * openWater;
+      u.uFreeze.value = ice;
+      u.uWater.value.setHSL(0.49, 0.4 - night * 0.12 - ice * 0.2, 0.48 - night * 0.18 + ice * 0.14);
+      u.uDeep.value.setHSL(0.54, 0.5 - night * 0.18 - ice * 0.22, 0.26 - night * 0.1 + ice * 0.2);
+      u.uOpacity.value = 0.79 + ice * 0.18;
     }
     if (this.streamMaterial) {
       const u = this.streamMaterial.uniforms;
       u.uTime.value = time;
-      u.uRain.value = rain;
-      u.uOpacity.value = 0.84;
+      u.uRain.value = rain * openWater;
+      u.uFreeze.value = ice;
+      u.uOpacity.value = 0.84 + ice * 0.14;
       u.uSky.value.copy(skyColor);
-      u.uWater.value.setHSL(0.49, 0.4 - night * 0.12, 0.48 - night * 0.18);
-      u.uDeep.value.setHSL(0.54, 0.5 - night * 0.18, 0.26 - night * 0.1);
+      u.uWater.value.setHSL(0.49, 0.4 - night * 0.12 - ice * 0.2, 0.48 - night * 0.18 + ice * 0.14);
+      u.uDeep.value.setHSL(0.54, 0.5 - night * 0.18 - ice * 0.22, 0.26 - night * 0.1 + ice * 0.2);
       u.uSun.value.copy(sunColor);
       u.uNight.value = night;
     }
     if (this.outletCurrentMaterial) {
       this.outletCurrentMaterial.uniforms.uTime.value = time;
       this.outletCurrentMaterial.uniforms.uNight.value = night;
+      this.outletCurrent.visible = openWater > 0.02;
+    }
+    if (this.waterfallMeshes) {
+      const flowing = freeze < 0.42;
+      for (const mesh of this.waterfallMeshes) mesh.visible = flowing;
+    }
+    if (this.mist) for (const sprite of this.mist) sprite.visible = openWater > 0.02;
+    if (this.spray) this.spray.visible = openWater > 0.02;
+    if (this.outletArc) this.outletArc.visible = openWater > 0.02;
+    if (this.outletFoam) this.outletFoam.visible = openWater > 0.02;
+
+    // Lily pads and lotus flowers sink beneath the ice; reeds stay standing
+    // but bleach from green to dry straw.
+    const winter = smoothstep(0.12, 0.78, freeze);
+    if (this.mossSnow) this.mossSnow.value = clamp(snow, 0, 1);
+    if (this.lilyMeshes) {
+      for (const lily of this.lilyMeshes) lily.visible = openWater > 0.3;
+    }
+    if (this.reedMesh && this.reedBaseColors) {
+      const attr = this.reedMesh.geometry.attributes.color;
+      const arr = attr.array;
+      for (let i = 0; i < arr.length; i += 3) {
+        arr[i] = this.reedBaseColors[i] + (0.56 - this.reedBaseColors[i]) * winter;
+        arr[i + 1] = this.reedBaseColors[i + 1] + (0.47 - this.reedBaseColors[i + 1]) * winter;
+        arr[i + 2] = this.reedBaseColors[i + 2] + (0.29 - this.reedBaseColors[i + 2]) * winter;
+      }
+      attr.needsUpdate = true;
     }
     if (this.waterfallMaterial) {
       this.waterfallMaterial.uniforms.uTime.value = time;
@@ -1008,6 +1072,7 @@ export class Water {
     }
     for (const foam of this.foamMats) {
       foam.mat.color.copy(foam.base).lerp(this.foamNight, night * 0.85);
+      foam.mat.opacity = (foam.baseOpacity ?? 0.4) * openWater;
     }
     this.mist.forEach((sprite) => {
       const d = sprite.userData;
@@ -1027,8 +1092,12 @@ export class Water {
       this.outletArc.scale.setScalar(1 + Math.sin(time * 1.3) * 0.012);
     }
 
+    const koiHidden = (this.freezeLevel || 0) > 0.4;
     for (const koi of this.koi) {
       const d = koi.userData;
+      koi.visible = !koiHidden;
+      if (d.rippleMesh) d.rippleMesh.visible = !koiHidden;
+      if (koiHidden) continue;
       const a = d.offset + time * d.speed;
       koi.position.x = POND.x + Math.cos(a) * d.radius;
       koi.position.z = POND.z + Math.sin(a) * d.radius;

@@ -461,6 +461,104 @@ export function grassBrushTexture() {
   return tex;
 }
 
+export function snowBrushTexture() {
+  if (cache.has('snowBrush')) return cache.get('snowBrush');
+  const size = 512;
+  const canvas = makeCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  const rand = rng(4811);
+  ctx.fillStyle = '#f7fafd';
+  ctx.fillRect(0, 0, size, size);
+
+  // Cloudy under-painting: soft blue-grey hollows where the snow lies thin,
+  // warm cream where the light catches the loaded brush.
+  for (let i = 0; i < 150; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 18 + rand() * 96;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const shade = rand();
+    g.addColorStop(
+      0,
+      shade > 0.62
+        ? `rgba(255,253,244,${0.12 + rand() * 0.18})`
+        : `rgba(142,168,189,${0.06 + rand() * 0.12})`
+    );
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+
+  // Wide dry-brush sweeps following the roof pitch. These give the lumps a
+  // painted, directional grain instead of a clean plastic surface.
+  for (let i = 0; i < 44; i++) {
+    const x = rand() * size;
+    const y = -40 + rand() * size;
+    const len = 90 + rand() * 230;
+    const angle = -0.42 + (rand() - 0.5) * 0.35;
+    const width = 5 + rand() * 18;
+    const light = rand() > 0.46;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    const grad = ctx.createLinearGradient(-len * 0.5, 0, len * 0.5, 0);
+    grad.addColorStop(0, 'rgba(255,255,255,0)');
+    grad.addColorStop(0.35, light ? 'rgba(255,255,250,0.46)' : 'rgba(160,181,198,0.24)');
+    grad.addColorStop(0.7, light ? 'rgba(255,255,248,0.3)' : 'rgba(140,163,184,0.17)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, len * 0.5, width * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Sparse bristle marks, so the snow does not read as a smooth gradient.
+  for (let i = 0; i < 1200; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 2 + rand() * 12;
+    const angle = -0.45 + (rand() - 0.5) * 0.8;
+    ctx.strokeStyle =
+      rand() > 0.5
+        ? `rgba(255,255,252,${0.12 + rand() * 0.24})`
+        : `rgba(146,171,190,${0.08 + rand() * 0.18})`;
+    ctx.lineWidth = 0.6 + rand() * 2.2;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.sin(angle) * len, y - Math.cos(angle) * len);
+    ctx.stroke();
+  }
+
+  // Longer, broken dry-brush flecks ride across the bristles and catch the
+  // raking light. Without these the lumps read as smooth fondant at close
+  // range; with them the snow keeps a painterly, hand-loaded grain.
+  for (let i = 0; i < 70; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 16 + rand() * 54;
+    const angle = -0.5 + (rand() - 0.5) * 0.55;
+    ctx.strokeStyle =
+      rand() > 0.4
+        ? `rgba(255,255,251,${0.18 + rand() * 0.2})`
+        : `rgba(132,158,180,${0.1 + rand() * 0.16})`;
+    ctx.lineWidth = 0.7 + rand() * 2.6;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(
+      x + Math.sin(angle) * len * 0.5 + 2,
+      y - Math.cos(angle) * len * 0.5,
+      x + Math.sin(angle) * len,
+      y - Math.cos(angle) * len
+    );
+    ctx.stroke();
+  }
+
+  const tex = textureFrom(canvas, { repeat: true });
+  cache.set('snowBrush', tex);
+  return tex;
+}
+
 export function barkTexture(seed = 33) {
   const key = `bark-${seed}`;
   if (cache.has(key)) return cache.get(key);

@@ -511,17 +511,22 @@ export class Atmosphere {
 
     // Weather pushes the palette towards overcast / snowy greys.
     const grey = new THREE.Color('#717d86');
-    const snowGrey = new THREE.Color('#b3c0c8');
-    const overcast = grey.clone().lerp(snowGrey, clamp(snow * 0.8, 0, 1));
+    const snowGrey = new THREE.Color('#a9bcc8');
+    const snowAir = new THREE.Color('#c8d7e0');
+    const snowMix = smoothstep(0.04, 0.8, snow);
+    const overcast = grey.clone().lerp(snowGrey, clamp(snow * 0.85, 0, 1));
     const amt = clamp(cloud * 0.82 + storm * 0.08, 0, 0.94);
     const top = p.top.clone().lerp(overcast, amt * 0.55).multiplyScalar(1 - cloud * 0.08 - storm * 0.16);
     const mid = p.mid.clone().lerp(overcast, amt * 0.76);
     const horizon = p.horizon.clone().lerp(overcast, amt * 0.7);
-    const fog = p.fog.clone().lerp(overcast, amt * 0.6);
+    const fog = p.fog.clone().lerp(overcast, amt * 0.6).lerp(snowAir, snowMix * 0.28);
 
-    const sunColor = p.sun.clone().lerp(new THREE.Color('#d5dde1'), cloud * 0.5);
+    const sunColor = p.sun
+      .clone()
+      .lerp(new THREE.Color('#d5dde1'), cloud * 0.5)
+      .lerp(new THREE.Color('#eef5fb'), snowMix * 0.42);
     const flash = this.flashAmount;
-    const fogDensity = 0.0046 + cloud * 0.0048 + storm * 0.0027 + snow * 0.0022;
+    const fogDensity = 0.0046 + cloud * 0.0048 + storm * 0.0027 + snow * 0.0031;
 
     this.state.time = t;
     this.state.skyColor.copy(mid);
@@ -567,11 +572,22 @@ export class Atmosphere {
     this.sunSpriteMat.color.copy(p.sun);
     this.moonSpriteMat.opacity = starNight * (1 - cloud * 0.75);
 
-    // Ambient and hemisphere lighting.
-    this.hemi.color.copy(p.hemiSky).lerp(overcast, cloud * 0.5);
-    this.hemi.groundColor.copy(p.hemiGround);
-    this.hemi.intensity = p.hemi * (1 - cloud * 0.2 - storm * 0.12) + flash * 0.6;
-    this.ambient.intensity = 0.12 + daylight * 0.05 + flash * 0.22;
+    // Ambient and hemisphere lighting. Snow acts like a huge softbox: the
+    // sky fill climbs, the ground bounce turns cool, and the punctual sun
+    // gives up some of its punch so shadows stay open and blue rather than
+    // black.
+    const snowFill = snowMix;
+    this.hemi.color
+      .copy(p.hemiSky)
+      .lerp(overcast, cloud * 0.45)
+      .lerp(new THREE.Color('#c8dbea'), snowFill * 0.55);
+    this.hemi.groundColor
+      .copy(p.hemiGround)
+      .lerp(new THREE.Color('#77807a'), 0.34)
+      .lerp(new THREE.Color('#9aabb5'), snowFill * 0.55);
+    this.hemi.intensity =
+      p.hemi * (1 - cloud * 0.18 - storm * 0.1) * (1 + snowFill * 0.7) + flash * 0.6;
+    this.ambient.intensity = 0.022 + daylight * 0.028 + snowFill * 0.045 + flash * 0.18;
 
     // One shadow-casting light; it follows the sun by day, the moon by night.
     let activeDir = sunDir;
@@ -581,13 +597,20 @@ export class Atmosphere {
       activeDir = sunDir.clone();
       activeDir.y = Math.max(activeDir.y, 0.07);
       activeDir.normalize();
-      lightIntensity = (0.95 + Math.max(0, altitude) * 3.0) * (1 - cloud * 0.5 - storm * 0.12);
+      // A little atmospheric extinction near the horizon keeps the low sun
+      // from washing the whole island in the same flat value as noon.
+      const lift = smoothstep(-0.02, 0.55, altitude);
+      lightIntensity =
+        (0.72 + Math.max(0, altitude) * 2.55) *
+        (0.82 + lift * 0.18) *
+        (1 - cloud * 0.55 - storm * 0.14) *
+        (1 - snowFill * 0.34);
       lightColor = sunColor;
     } else {
       activeDir = moonDir.clone();
       activeDir.y = Math.max(activeDir.y, 0.12);
       activeDir.normalize();
-      lightIntensity = 0.48 * starNight * (1 - cloud * 0.6);
+      lightIntensity = 0.42 * starNight * (1 - cloud * 0.6) * (1 + snowFill * 0.35);
       lightColor = new THREE.Color('#bcd0ff');
     }
     this.lightDir.copy(activeDir);
@@ -597,17 +620,24 @@ export class Atmosphere {
     this.sun.target.updateMatrixWorld();
     this.sun.intensity = lightIntensity + flash * 1.2;
     this.sun.color.copy(lightColor);
-    this.fill.color.copy(daylight > 0.4 ? new THREE.Color('#aebfe0') : new THREE.Color('#6e86b3'));
-    this.fill.intensity = 0.16 + daylight * 0.22 + starNight * 0.06;
+    this.fill.color
+      .copy(daylight > 0.4 ? new THREE.Color('#aebfe0') : new THREE.Color('#6e86b3'))
+      .lerp(new THREE.Color('#d2e2ee'), snowFill * 0.45);
+    this.fill.intensity = 0.08 + daylight * 0.15 + starNight * 0.03 + snowFill * 0.2;
     this.fill.position.copy(activeDir).multiplyScalar(-12);
     this.fill.position.y = 9;
-    this.bounce.intensity = 0.55 + daylight * 1.45 + starNight * 0.12;
+    this.bounce.color
+      .copy(new THREE.Color('#d9bb96'))
+      .lerp(new THREE.Color('#a7bdcd'), (1 - daylight) * 0.85)
+      .lerp(new THREE.Color('#c9dbe6'), snowFill * 0.85);
+    this.bounce.intensity = 0.5 + daylight * 0.78 + starNight * 0.1 + snowFill * 0.5;
     this.bounce.position.set(activeDir.x * 8, -7, activeDir.z * 8 + 4);
 
     this.starMaterial.uniforms.uOpacity.value = starNight * (1 - cloud * 0.9) * (1 - storm * 0.2);
     this.starMaterial.uniforms.uTime.value = this.state.time * 3.0;
 
-    this.renderer.toneMappingExposure = p.exposure * (1 - cloud * 0.16 - storm * 0.04) + flash * 0.15;
+    this.renderer.toneMappingExposure =
+      p.exposure * (1 - cloud * 0.13 - storm * 0.04) * (1 + snowFill * 0.06) + flash * 0.15;
     this.stars.rotation.y = t * 0.004;
     this.sunSpriteMat.needsUpdate = true;
     this.moonSpriteMat.needsUpdate = true;

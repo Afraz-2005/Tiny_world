@@ -28,9 +28,11 @@ function colorForKind(kind, random, depth) {
     return new THREE.Color('#6e9350').lerp(new THREE.Color('#7d9856'), random());
   }
   if (kind === 'soil') {
-    return new THREE.Color('#70583c').lerp(new THREE.Color('#5a462f'), random());
+    return new THREE.Color('#7d6446').lerp(new THREE.Color('#5f4a34'), random());
   }
-  const base = new THREE.Color('#8a7b66').lerp(new THREE.Color('#6a5d4f'), random()).lerp(new THREE.Color('#4c433c'), smoothstep(1, 6, depth) * 0.42);
+  const base = new THREE.Color('#9b8b74')
+    .lerp(new THREE.Color('#786a59'), random())
+    .lerp(new THREE.Color('#544a41'), smoothstep(1, 6, depth) * 0.3);
   if (random() > 0.82) base.lerp(new THREE.Color('#63764c'), 0.35);
   return base;
 }
@@ -43,10 +45,12 @@ export class Island {
     this.lowPower = lowPower;
     this.floatingRocks = [];
     this.floatingTreeSpots = [];
+    this.floatingGrassSpots = [];
     this.random = mulberry32(ISLAND.seed + 55);
     this.buildMaterials();
     this.buildUnderside();
     this.buildRimSkirt();
+    this.buildRimDrapes();
     this.buildRoots();
     this.buildCrystals();
     this.buildFloatingRocks();
@@ -64,6 +68,10 @@ export class Island {
       roughness: 1,
       metalness: 0,
       flatShading: true,
+      // A whisper of cold sky bounce keeps the underside from crushing to
+      // pure black when the sun is on the far side of the island.
+      emissive: new THREE.Color('#2d3b44'),
+      emissiveIntensity: 0.4,
     });
     this.rockMaterial = new THREE.MeshStandardMaterial({
       map: rockTex,
@@ -92,6 +100,15 @@ export class Island {
       color: '#d7e3bd',
       roughness: 1,
       metalness: 0,
+    });
+    // Snow also settles on the drifting rocks: their mossy caps and exposed
+    // stone go pale while the dry underside stays dark.
+    this.rockSnow = addSnowShader(this.rockMaterial);
+    this.rockDropSnow = addSnowShader(this.rockDropMaterial);
+    this.mossSnow = addSnowShader(this.mossMaterial, 0, {
+      mode: 'dust',
+      snowColor: '#e4edf4',
+      strength: 0.92,
     });
   }
 
@@ -177,13 +194,20 @@ export class Island {
     // overlaps the underside, so the rim reads as one solid piece of earth.
     const segments = this.lowPower ? 96 : 144;
     const random = mulberry32(ISLAND.seed + 211);
+    // More rows than before: the turf rolls over the lip, holds a dark band
+    // of soil, and only then gives way to rock. The extra rings let the
+    // vertex colours melt into one another instead of switching at a line.
     const rows = [
-      { r: 1.032, d: 0.14, kind: 'grass' },
-      { r: 1.016, d: -0.035, kind: 'grass' },
-      { r: 1.002, d: -0.42, kind: 'soil' },
-      { r: 0.988, d: -1.05, kind: 'soil' },
-      { r: 0.978, d: -1.7, kind: 'rock' },
-      { r: 0.968, d: -2.35, kind: 'rock' },
+      { r: 1.034, d: 0.15, kind: 'grass' },
+      { r: 1.024, d: 0.005, kind: 'grass' },
+      { r: 1.012, d: -0.17, kind: 'grass' },
+      { r: 1.003, d: -0.36, kind: 'soil', grassy: 0.28 },
+      { r: 0.997, d: -0.6, kind: 'soil', grassy: 0.14 },
+      { r: 0.991, d: -0.88, kind: 'soil' },
+      { r: 0.985, d: -1.2, kind: 'soil' },
+      { r: 0.978, d: -1.58, kind: 'rock' },
+      { r: 0.971, d: -2.0, kind: 'rock' },
+      { r: 0.963, d: -2.48, kind: 'rock' },
     ];
     const positions = [];
     const colors = [];
@@ -206,12 +230,25 @@ export class Island {
         const jag = ri === 0 ? 0 : (random() - 0.5) * (ri > 2 ? 0.16 : 0.05);
         positions.push(Math.cos(a) * rr, base + row.d + jag, Math.sin(a) * rr);
         uvs.push((s / segments) * 5, 1 - Math.min(ri / 3, 1));
-        const color =
-          row.kind === 'grass'
-            ? new THREE.Color('#768f4d').lerp(new THREE.Color('#5a6f3d'), random() * 0.55)
-            : row.kind === 'soil'
-              ? new THREE.Color('#68563e').lerp(new THREE.Color('#4f4130'), random() * 0.5)
-              : colorForKind('rock', random, row.d < -1.4 ? 2.4 : 1.2);
+        const grassA = new THREE.Color('#89a860');
+        const grassB = new THREE.Color('#6b8849');
+        const soilA = new THREE.Color('#6a553b');
+        const soilB = new THREE.Color('#4c3f2f');
+        let color;
+        if (row.kind === 'grass') {
+          color = grassA.clone().lerp(grassB, random() * 0.6);
+          // Turf darkens and picks up earth as it curls under.
+          const roll = clamp((-row.d) / 0.3, 0, 1);
+          color.lerp(soilA, roll * 0.16 + random() * 0.05);
+        } else if (row.kind === 'soil') {
+          color = soilA.clone().lerp(soilB, random() * 0.55);
+          if (row.grassy) color.lerp(grassB, row.grassy * (0.6 + random() * 0.4));
+          // Lichen and moss cling to the upper soil band.
+          if (random() > 0.72) color.lerp(new THREE.Color('#63764c'), 0.18 + random() * 0.2);
+        } else {
+          color = colorForKind('rock', random, row.d < -2.1 ? 2.8 : 1.6);
+          if (random() > 0.86) color.lerp(new THREE.Color('#5f7249'), 0.22);
+        }
         colors.push(color.r, color.g, color.b);
       }
     }
@@ -242,6 +279,70 @@ export class Island {
     mesh.name = 'island-rim-skirt';
     this.rimSkirt = mesh;
     this.group.add(mesh);
+  }
+
+  buildRimDrapes() {
+    // Irregular pads of turf and moss spilling over the rock face. They
+    // overlap the otherwise clean boundary between the meadow and the
+    // underside, so the eye reads one eroding piece of earth.
+    const random = mulberry32(ISLAND.seed + 733);
+    const parts = [];
+    const count = this.lowPower ? 28 : 48;
+    const palette = ['#597741', '#68884b', '#4c6a37', '#748f52'];
+    const up = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < count; i++) {
+      const a = random() * TAU_CONST;
+      const rr = ISLAND.radius * (1.002 + random() * 0.012);
+      const x = Math.cos(a) * rr;
+      const z = Math.sin(a) * rr;
+      const baseY = terrainHeight(
+        Math.cos(a) * (ISLAND.radius - 0.02),
+        Math.sin(a) * (ISLAND.radius - 0.02)
+      );
+      const geo = new THREE.SphereGeometry(
+        1,
+        this.lowPower ? 6 : 8,
+        4,
+        0,
+        TAU_CONST,
+        0,
+        Math.PI * 0.54
+      );
+      geo.scale(0.17 + random() * 0.24, 0.06 + random() * 0.08, 0.15 + random() * 0.2);
+      const outward = new THREE.Vector3(Math.cos(a), -0.3 - random() * 0.35, Math.sin(a)).normalize();
+      geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up, outward));
+      geo.translate(x, baseY - 0.12 - random() * 0.42, z);
+      const color = new THREE.Color(palette[Math.floor(random() * palette.length)]);
+      color.offsetHSL(0, 0, (random() - 0.5) * 0.06);
+      const colors = [];
+      for (let v = 0; v < geo.attributes.position.count; v++) {
+        colors.push(color.r, color.g, color.b);
+      }
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      parts.push(geo);
+    }
+    const merged = mergeGeometries(parts, false);
+    parts.forEach((g) => g.dispose());
+    const tex = paintedGroundTexture();
+    const material = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      map: tex,
+      bumpMap: tex,
+      bumpScale: 0.02,
+      roughness: 1,
+      metalness: 0,
+    });
+    this.drapeSnow = addSnowShader(material, 0, {
+      mode: 'dust',
+      snowColor: '#e2ecf3',
+      strength: 0.7,
+    });
+    const mesh = new THREE.Mesh(merged, material);
+    mesh.name = 'island-rim-drapes';
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.group.add(mesh);
+    this.rimDrapes = mesh;
   }
 
   buildRoots() {    const roots = [];
@@ -446,6 +547,13 @@ export class Island {
     moss.castShadow = true;
     moss.receiveShadow = true;
     group.add(moss);
+    this.floatingGrassSpots.push({
+      parent: group,
+      radius: scale * 0.9,
+      baseY: scale * 0.48,
+      domeHeight: scale * 0.36,
+      size: scale * 1.7,
+    });
 
     if (tree) {
       this.floatingTreeSpots.push({
@@ -548,6 +656,13 @@ export class Island {
     moss.castShadow = true;
     moss.receiveShadow = true;
     group.add(moss);
+    this.floatingGrassSpots.push({
+      parent: group,
+      radius: scale * 0.66,
+      baseY: scale * 0.14,
+      domeHeight: scale * 0.25,
+      size: scale * 1.2,
+    });
 
     // Record brush-tree spots; the vegetation system fills them in after boot.
     const count = 3 + Math.floor(random() * 2);
@@ -608,6 +723,10 @@ export class Island {
 
   update(dt, time, { wind = 0, snow = 0 } = {}) {
     if (this.snowUniform) this.snowUniform.value = snow;
+    if (this.rockSnow) this.rockSnow.value = snow;
+    if (this.rockDropSnow) this.rockDropSnow.value = snow;
+    if (this.mossSnow) this.mossSnow.value = snow;
+    if (this.drapeSnow) this.drapeSnow.value = snow;
     for (const rock of this.floatingRocks) {
       const { baseY, phase, bobSpeed, bobAmount, spin } = rock.userData;
       rock.position.y = baseY + Math.sin(time * bobSpeed + phase) * bobAmount;

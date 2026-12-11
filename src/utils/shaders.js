@@ -4,8 +4,15 @@ import * as THREE from 'three';
  * Adds a soft snow dusting on upward-facing surfaces.
  * Returns the shared uniform object so weather can animate it.
  */
-export function addSnowShader(material, initial = 0) {
+export function addSnowShader(material, initial = 0, options = {}) {
   const snowUniform = { value: initial };
+  const {
+    mode = 'dust',
+    deadColor = '#6d5f4d',
+    greyColor = '#8d8c84',
+    snowColor = '#dde8f2',
+    strength = 0.9,
+  } = options;
   material.userData.snowUniform = snowUniform;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSnow = snowUniform;
@@ -13,31 +20,64 @@ export function addSnowShader(material, initial = 0) {
       .replace(
         '#include <common>',
         `#include <common>
-        varying float vSnowUp;`
+        varying float vSnowUp;
+        varying vec3 vSnowWorld;`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vSnowUp = normal.y;`
+        vSnowUp = normal.y;
+        vSnowWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         uniform float uSnow;
-        varying float vSnowUp;`
+        varying float vSnowUp;
+        varying vec3 vSnowWorld;
+        float snowHash(vec2 p) {
+          return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+        }`
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         {
+          float grain = snowHash(floor(vSnowWorld.xz * 7.0 + vSnowWorld.y * 3.1));
           float snowMask = smoothstep(0.1, 0.72, vSnowUp) * uSnow;
-          vec3 snowColor = vec3(0.86, 0.92, 0.98);
-          diffuseColor.rgb = mix(diffuseColor.rgb, snowColor, snowMask * 0.9);
+          vec3 snowTint = vec3(${new THREE.Color(snowColor).r.toFixed(4)}, ${new THREE.Color(snowColor).g.toFixed(4)}, ${new THREE.Color(snowColor).b.toFixed(4)});
+          ${
+            mode === 'leaf'
+              ? `
+          // Deciduous canopies die back to grey-brown in the cold. Individual
+          // branches vary, so a few trees read almost silver while the rest
+          // keep a rust-brown leaf.
+          float winter = smoothstep(0.14, 0.66, uSnow);
+          vec3 deadLeaf = vec3(${new THREE.Color(deadColor).r.toFixed(4)}, ${new THREE.Color(deadColor).g.toFixed(4)}, ${new THREE.Color(deadColor).b.toFixed(4)});
+          vec3 greyLeaf = vec3(${new THREE.Color(greyColor).r.toFixed(4)}, ${new THREE.Color(greyColor).g.toFixed(4)}, ${new THREE.Color(greyColor).b.toFixed(4)});
+          vec3 winterLeaf = mix(deadLeaf, greyLeaf, smoothstep(0.48, 0.92, grain));
+          diffuseColor.rgb = mix(diffuseColor.rgb, winterLeaf, winter * (0.9 + grain * 0.1));
+          diffuseColor.rgb = mix(diffuseColor.rgb, greyLeaf, winter * step(0.7, grain) * 0.3);
+          snowMask *= 0.62 + grain * 0.5;
+          `
+              : mode === 'pine'
+                ? `
+          // Pines hold their needles but the green goes cold and sooty.
+          float winter = smoothstep(0.08, 0.62, uSnow);
+          vec3 pineWinter = mix(vec3(0.13, 0.17, 0.14), vec3(0.27, 0.31, 0.28), grain);
+          pineWinter = mix(pineWinter, vec3(${new THREE.Color(greyColor).r.toFixed(4)}, ${new THREE.Color(greyColor).g.toFixed(4)}, ${new THREE.Color(greyColor).b.toFixed(4)}), step(0.78, grain) * 0.55);
+          diffuseColor.rgb = mix(diffuseColor.rgb, pineWinter, winter * 0.9);
+          snowMask *= 0.55 + grain * 0.55;
+          `
+                : ''
+          }
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowTint, clamp(snowMask, 0.0, 1.0) * ${strength.toFixed(3)});
         }`
       );
   };
-  material.customProgramCacheKey = () => 'tinysnow';
+  material.customProgramCacheKey = () =>
+    `tinysnow-${mode}-${strength}-${snowColor}-${deadColor}-${greyColor}`;
   return snowUniform;
 }
 
@@ -60,6 +100,7 @@ export function createWaterMaterial({
       uShoreFoam: { value: 1 },
       uWaves: { value: 1 },
       uRain: { value: 0 },
+      uFreeze: { value: 0 },
       uSeed: { value: Math.random() * 10 },
     },
   ]);
@@ -68,6 +109,7 @@ export function createWaterMaterial({
     #include <fog_pars_vertex>
     uniform float uTime;
     uniform float uWaves;
+    uniform float uFreeze;
     uniform float uSeed;
     varying vec2 vUv;
     varying vec3 vWorldPos;
@@ -81,12 +123,13 @@ export function createWaterMaterial({
       float phaseY = p.y * 2.2 + uTime * 1.1;
       float w1 = sin(phaseX) * cos(phaseY);
       float w2 = sin((p.x + p.y) * 4.6 - uTime * 2.2) * 0.35;
-      float wave = (w1 + w2) * 0.032 * uWaves;
+      float mobile = 1.0 - clamp(uFreeze, 0.0, 1.0) * 0.94;
+      float wave = (w1 + w2) * 0.032 * uWaves * mobile;
       p.z += wave;
       vWave = wave;
 
-      float dx = cos(phaseX) * cos(phaseY) * 2.8 * 0.032 * uWaves;
-      float dy = -sin(phaseX) * sin(phaseY) * 2.2 * 0.032 * uWaves;
+      float dx = cos(phaseX) * cos(phaseY) * 2.8 * 0.032 * uWaves * mobile;
+      float dy = -sin(phaseX) * sin(phaseY) * 2.2 * 0.032 * uWaves * mobile;
       vec3 localN = normalize(vec3(-dx, -dy, 1.0));
       vNormalW = normalize(normalMatrix * localN);
 
@@ -110,6 +153,7 @@ export function createWaterMaterial({
     uniform float uOpacity;
     uniform float uShoreFoam;
     uniform float uRain;
+    uniform float uFreeze;
     uniform float uSeed;
     varying vec2 vUv;
     varying vec3 vWorldPos;
@@ -174,8 +218,26 @@ export function createWaterMaterial({
       }
       foam += rainRipples * uRain * 0.22;
 
+      // Freeze-over: the current stills, a milky skin of ice closes over the
+      // surface, and pale crack lines follow the shallow water.
+      float ice = smoothstep(0.08, 0.82, uFreeze);
+      float iceField = noise(vWorldPos.xz * 1.35 + 4.0);
+      float iceFine = noise(vWorldPos.xz * 6.5 - 2.0);
+      float cracks = smoothstep(0.78, 0.9, noise(vWorldPos.xz * 2.2 + 11.0))
+                   * smoothstep(0.42, 0.78, noise(vWorldPos.xz * 0.85 - 5.0));
+      vec3 iceColor = mix(vec3(0.66, 0.77, 0.83), vec3(0.9, 0.95, 0.98), iceField * 0.6 + iceFine * 0.25);
+      // Ice mirrors the sky, so it must dim with the sky at night rather than
+      // glowing like a sheet of paper under the moon.
+      float nightMask = 1.0 - smoothstep(0.04, 0.3, (uSky.r + uSky.g + uSky.b) * 0.3333);
+      base = mix(base, iceColor * (1.0 - nightMask * 0.45), ice * 0.94);
+      base += vec3(0.08, 0.1, 0.11) * cracks * ice;
+      base += vec3(0.06, 0.08, 0.09) * iceFine * ice * 0.4;
+      foam *= 1.0 - ice;
+      spec *= 1.0 - ice * 0.8;
+
       float alpha = (0.62 + fresnel * 0.34) * uOpacity;
       alpha = clamp(alpha + foam * 0.18, 0.0, 1.0);
+      alpha = mix(alpha, 0.97, ice);
       gl_FragColor = vec4(base + foam * vec3(0.85, 0.95, 0.95), alpha);
 
       #include <fog_fragment>

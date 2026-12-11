@@ -151,6 +151,7 @@ export class Vegetation {
     this.buildMushrooms();
     this.buildFallenLog();
     this.buildGrass();
+    this.buildRimGrass();
     this.buildAddedGrass();
     this.buildWildflowers();
     this.buildGhosts();
@@ -166,7 +167,12 @@ export class Vegetation {
       roughness: 0.94,
       metalness: 0,
     });
-    this.leafSnow = addSnowShader(this.leafMaterial);
+    this.leafSnow = addSnowShader(this.leafMaterial, 0, {
+      mode: 'leaf',
+      deadColor: '#7b6a4e',
+      greyColor: '#9b988c',
+      strength: 0.8,
+    });
     this.leafDepthMaterial = new THREE.MeshDepthMaterial({
       depthPacking: THREE.RGBADepthPacking,
       map: this.leafTexture,
@@ -184,7 +190,11 @@ export class Vegetation {
       emissive: new THREE.Color('#1b2f1c'),
       emissiveIntensity: 0.22,
     });
-    this.needleSnow = addSnowShader(this.needleMaterial);
+    this.needleSnow = addSnowShader(this.needleMaterial, 0, {
+      mode: 'pine',
+      greyColor: '#7c857e',
+      strength: 0.92,
+    });
     this.needleDepthMaterial = new THREE.MeshDepthMaterial({
       depthPacking: THREE.RGBADepthPacking,
       map: this.needleTexture,
@@ -259,7 +269,7 @@ export class Vegetation {
           // Summer green bleeds into the ochre of dead winter ferns.
           vec3 deadFern = vec3(0.42, 0.35, 0.21);
           float deadMix = smoothstep(0.02, 0.62, uSnow);
-          diffuseColor.rgb = mix(diffuseColor.rgb, deadFern, deadMix * 0.9);
+          diffuseColor.rgb = mix(diffuseColor.rgb, deadFern, deadMix * 0.97);
           // Snow settles in the base of the clump and caps the tips of the
           // brushstrokes, so the meadow reads as buried rather than just dry.
           float baseSnow = (1.0 - smoothstep(0.0, 0.3, vGrassH)) * uSnow * 0.5;
@@ -1006,6 +1016,95 @@ export class Vegetation {
     mesh.computeBoundingSphere();
     this.root.add(mesh);
     this.grassMesh = mesh;
+  }
+
+  buildRimGrass() {
+    // A fringe of grass spilling over the lip of the island. It breaks the
+    // hard seam between the green meadow and the brown rock and gives the
+    // underside something to grow out of.
+    const random = mulberry32(ISLAND.seed + 4471);
+    const geo = makeGrassClumpGeometry();
+    const count = this.lowPower ? 120 : 230;
+    const mesh = new THREE.InstancedMesh(geo, this.grassMaterial, count);
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    const normalVec = new THREE.Vector3();
+    const normalQuat = new THREE.Quaternion();
+    const yawQuat = new THREE.Quaternion();
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * TAU_CONST + (random() - 0.5) * 0.05;
+      const overhang = i % 4 === 0;
+      const r = ISLAND.radius * (overhang ? 1.002 + random() * 0.012 : 0.977 + random() * 0.016);
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      const normal = this.terrain.getNormalAt(
+        Math.cos(a) * (ISLAND.radius - 0.04),
+        Math.sin(a) * (ISLAND.radius - 0.04)
+      );
+      normalVec.set(normal.x, Math.max(0.3, normal.y), normal.z).normalize();
+      normalQuat.setFromUnitVectors(UP, normalVec);
+      yawQuat.setFromAxisAngle(UP, random() * TAU_CONST);
+      dummy.quaternion.copy(normalQuat).multiply(yawQuat);
+      dummy.position.set(x, terrainHeight(x, z) - (overhang ? 0.1 : 0.02), z);
+      const s = (overhang ? 0.52 : 0.66) + random() * 0.45;
+      dummy.scale.set(s, s * (0.72 + random() * 0.4), s);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      color.setHSL(
+        0.235 + random() * 0.05,
+        0.34 + random() * 0.2,
+        0.27 + random() * 0.12
+      );
+      mesh.setColorAt(i, color);
+    }
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    this.root.add(mesh);
+    this.rimGrassMesh = mesh;
+  }
+
+  plantFloatingGrass(spots = []) {
+    // The little drifting rocks get the same meadow fringe as the main
+    // island, sized to their moss caps. Each rock owns one instanced mesh so
+    // it can bob and turn as a single object.
+    const geo = makeGrassClumpGeometry();
+    const random = mulberry32(ISLAND.seed + 5521);
+    for (const spot of spots) {
+      const count = this.lowPower ? 9 : 16;
+      const mesh = new THREE.InstancedMesh(geo, this.grassMaterial, count);
+      const dummy = new THREE.Object3D();
+      const color = new THREE.Color();
+      for (let i = 0; i < count; i++) {
+        const a = random() * TAU_CONST;
+        const r = Math.sqrt(random()) * spot.radius * 0.86;
+        const dome = Math.sqrt(Math.max(0, 1 - (r / spot.radius) ** 2));
+        dummy.position.set(
+          Math.cos(a) * r,
+          spot.baseY + spot.domeHeight * dome + 0.025,
+          Math.sin(a) * r
+        );
+        dummy.rotation.set(0, random() * TAU_CONST, 0);
+        const s = spot.size * (0.23 + random() * 0.16);
+        dummy.scale.set(s, s * (0.8 + random() * 0.35), s);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        color.setHSL(
+          0.235 + random() * 0.055,
+          0.36 + random() * 0.2,
+          0.28 + random() * 0.12
+        );
+        mesh.setColorAt(i, color);
+      }
+      mesh.receiveShadow = true;
+      mesh.castShadow = false;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      spot.parent.add(mesh);
+    }
   }
 
   buildAddedGrass() {

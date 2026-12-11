@@ -26,12 +26,45 @@ import {
   shingleTexture,
   windowGlassTexture,
   lampGlassTexture,
+  snowBrushTexture,
 } from '../utils/brushTextures.js';
 
 const WOOD = '#725030';
 const DARK_WOOD = '#4b3320';
 const STONE = '#8b8372';
 const PLASTER = '#efe4cb';
+
+// A settled drift is rounded on top but pressed flat where it meets the
+// shingles. Noise on the sphere gives it a soft, cloud-like silhouette rather
+// than the clean ball shape of a plain primitive.
+function makeSnowLumpGeometry(seed) {
+  const geo = new THREE.SphereGeometry(1, 14, 9);
+  const pos = geo.attributes.position;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const n =
+      Math.sin(v.x * 4.3 + seed * 1.7) * Math.cos(v.z * 5.1 - seed * 0.9) * 0.55 +
+      Math.sin(v.y * 6.4 + seed * 3.1) * 0.3 +
+      Math.sin((v.x + v.z) * 8.7 + seed) * 0.15;
+    const swell = 1 + n * 0.17;
+    v.x *= swell;
+    v.z *= swell;
+    v.y *= 1 + n * 0.1;
+    // Flatten the base and let the lower rim slump outward; snow does not
+    // balance on the roof like a marble.
+    if (v.y < -0.18) {
+      const t = Math.min(1, (-0.18 - v.y) / 0.82);
+      v.y = -0.18 - t * 0.06;
+      v.x *= 1 + t * 0.08;
+      v.z *= 1 + t * 0.08;
+    }
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
 
 function roundedRectShape(w, h, r) {
   const x = -w / 2;
@@ -294,27 +327,74 @@ export class Village {
     this.roofRound = this.thatchMat;
     this.roofSnowUniforms.push(addSnowShader(this.roofCottage), addSnowShader(this.roofTower), addSnowShader(this.roofRound));
 
+    const snowTex = snowBrushTexture();
+    // The brush grain is deliberately fine, so the map tiles a little across
+    // each drift and the bump is strong enough to read under low raking sun.
+    snowTex.repeat.set(1.8, 1.8);
     this.snowMat = new THREE.MeshStandardMaterial({
-      color: '#f1f5fa',
-      roughness: 0.88,
+      map: snowTex,
+      bumpMap: snowTex,
+      bumpScale: 0.18,
+      color: '#f7fbfe',
+      roughness: 0.94,
       metalness: 0,
-      flatShading: true,
+      emissive: new THREE.Color('#93aec2'),
+      emissiveIntensity: 0.04,
     });
-    this.snowLumpGeo = new THREE.SphereGeometry(1, 8, 5);
+    this.snowLumpGeos = [makeSnowLumpGeometry(3), makeSnowLumpGeometry(11)];
   }
 
   addRoofSnow(group, lumps) {
     const snowGroup = new THREE.Group();
-    for (const lump of lumps) {
-      const mesh = new THREE.Mesh(this.snowLumpGeo, this.snowMat);
+    const parts = [];
+    lumps.forEach((lump, index) => {
+      const geo = this.snowLumpGeos[index % this.snowLumpGeos.length];
+      const mesh = new THREE.Mesh(geo, this.snowMat);
       mesh.position.set(lump.x, lump.y, lump.z);
-      mesh.scale.set(lump.sx, lump.sy, lump.sz);
+      const baseScale = new THREE.Vector3(lump.sx, lump.sy, lump.sz);
+      mesh.scale.copy(baseScale);
       if (lump.rz) mesh.rotation.z = lump.rz;
       if (lump.ry) mesh.rotation.y = lump.ry;
       mesh.castShadow = false;
       mesh.receiveShadow = true;
       snowGroup.add(mesh);
-    }
+      parts.push({ mesh, baseScale: baseScale.clone(), baseY: lump.y, phase: index * 1.7 });
+
+      // Snow creeps downhill and spills over the edge. Lobes are only added
+      // where a lump sits off the ridge, so the direction of gravity is
+      // unambiguous: radially away from the roof's high point.
+      const out = Math.hypot(lump.x, lump.z);
+      if (out > 0.16) {
+        const ux = lump.x / out;
+        const uz = lump.z / out;
+        for (let k = 0; k < 2; k++) {
+          const lobe = new THREE.Mesh(geo, this.snowMat);
+          const droop = 0.5 + k * 0.34;
+          lobe.position.set(
+            lump.x + ux * lump.sx * droop,
+            lump.y - lump.sy * (0.18 + k * 0.22),
+            lump.z + uz * lump.sz * droop
+          );
+          const lobeScale = new THREE.Vector3(
+            lump.sx * (0.54 - k * 0.14),
+            lump.sy * (0.72 - k * 0.16),
+            lump.sz * (0.54 - k * 0.14)
+          );
+          lobe.scale.copy(lobeScale);
+          lobe.rotation.y = Math.atan2(uz, ux) * -0.5;
+          lobe.castShadow = false;
+          lobe.receiveShadow = true;
+          snowGroup.add(lobe);
+          parts.push({
+            mesh: lobe,
+            baseScale: lobeScale.clone(),
+            baseY: lobe.position.y,
+            phase: index * 1.7 + k + 0.4,
+          });
+        }
+      }
+    });
+    snowGroup.userData.parts = parts;
     snowGroup.visible = false;
     group.add(snowGroup);
     this.snowCaps.push(snowGroup);
@@ -1668,8 +1748,20 @@ export class Village {
     for (const uniform of this.roofSnowUniforms) uniform.value = snow;
     const snowGrow = clamp((snow - 0.02) / 0.55, 0, 1);
     for (const cap of this.snowCaps) {
-      cap.visible = snowGrow > 0.01;
-      cap.scale.setScalar(0.35 + snowGrow * 0.65);
+      cap.visible = snowGrow > 0.02;
+      if (!cap.visible) continue;
+      // Grow each drift from its own bed instead of scaling the whole cap
+      // toward the house centre. The extra millimetre of sink at the start
+      // reads as the snow settling under its own weight.
+      for (const part of cap.userData.parts || []) {
+        const s = 0.32 + snowGrow * 0.68;
+        part.mesh.scale.set(
+          part.baseScale.x * s,
+          part.baseScale.y * s,
+          part.baseScale.z * s
+        );
+        part.mesh.position.y = part.baseY - (1 - snowGrow) * 0.026;
+      }
     }
 
     for (const puff of this.smokePuffs) {
