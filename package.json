@@ -5,9 +5,9 @@
   "type": "module",
   "description": "A tiny floating island you can explore, grow and weather.",
   "scripts": {
-    "dev": "vite --host",
+    "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview --host"
+    "preview": "vite preview"
   },
   "engines": {
     "node": "22.x"
