@@ -3,7 +3,6 @@ import {
   stoneWallTexture,
   tileTexture,
   rugTexture,
-  windowTexture,
   starChartTexture,
   paintingTexture,
 } from '../interiorAssets.js';
@@ -84,15 +83,68 @@ export function buildFernTower(context = {}) {
   rim.position.y = 0.012;
   scene.add(rim);
 
-  // Walls.
-  const walls = new THREE.Mesh(
-    new THREE.CylinderGeometry(3.08, 3.14, 3.8, 40, 1, true, thetaStart, arc),
+  // Walls. The back bay is built around the arched window instead of behind
+  // it, so the opening is a real way out to the island.
+  const windowAngle = 0.27;
+  const windowBottom = 1.045;
+  const windowTop = 3.455;
+  const wallLeft = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.08, 3.14, 3.8, 40, 1, true, thetaStart, Math.PI - windowAngle - thetaStart),
     stone
   );
-  walls.position.y = 1.9;
-  walls.receiveShadow = true;
-  walls.castShadow = true;
-  scene.add(walls);
+  wallLeft.position.y = 1.9;
+  wallLeft.receiveShadow = true;
+  wallLeft.castShadow = true;
+  scene.add(wallLeft);
+  const wallRight = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.08, 3.14, 3.8, 40, 1, true, Math.PI + windowAngle, thetaStart + arc - Math.PI - windowAngle),
+    stone
+  );
+  wallRight.position.y = 1.9;
+  wallRight.receiveShadow = true;
+  wallRight.castShadow = true;
+  scene.add(wallRight);
+  const wallUnder = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.08, 3.14, windowBottom, 40, 1, true, Math.PI - windowAngle, windowAngle * 2),
+    stone
+  );
+  wallUnder.position.y = windowBottom / 2;
+  wallUnder.receiveShadow = true;
+  wallUnder.castShadow = true;
+  scene.add(wallUnder);
+  const wallOver = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.08, 3.14, 3.8 - windowTop, 40, 1, true, Math.PI - windowAngle, windowAngle * 2),
+    stone
+  );
+  wallOver.position.y = (windowTop + 3.8) / 2;
+  wallOver.receiveShadow = true;
+  wallOver.castShadow = true;
+  scene.add(wallOver);
+  {
+    const plate = new THREE.Shape();
+    const halfW = 0.85;
+    const halfH = 1.22;
+    plate.moveTo(-halfW, -halfH);
+    plate.lineTo(halfW, -halfH);
+    plate.lineTo(halfW, halfH);
+    plate.lineTo(-halfW, halfH);
+    plate.closePath();
+    const archW = 1.66;
+    const archH = 2.41;
+    const r = archW / 2;
+    const hole = new THREE.Path();
+    hole.moveTo(-r, -archH / 2);
+    hole.lineTo(r, -archH / 2);
+    hole.lineTo(r, archH / 2 - r);
+    hole.absarc(0, archH / 2 - r, r, 0, Math.PI, false);
+    hole.lineTo(-r, -archH / 2);
+    plate.holes.push(hole);
+    const plateGeo = new THREE.ExtrudeGeometry(plate, { depth: 0.02, bevelEnabled: false, curveSegments: 20 });
+    const filler = new THREE.Mesh(plateGeo, stone);
+    filler.position.set(0, 2.25, -3.06);
+    filler.receiveShadow = true;
+    scene.add(filler);
+  }
   const wainscot = new THREE.Mesh(
     new THREE.CylinderGeometry(3.06, 3.1, 0.95, 40, 1, true, thetaStart, arc),
     mat('#65462f', { roughness: 0.93, side: THREE.DoubleSide })
@@ -105,12 +157,18 @@ export function buildFernTower(context = {}) {
   );
   wainscotTrim.position.y = 0.97;
   scene.add(wainscotTrim);
-  const wallBand = new THREE.Mesh(
-    new THREE.CylinderGeometry(3.11, 3.11, 0.13, 40, 1, true, thetaStart, arc),
+  const wallBandLeft = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.11, 3.11, 0.13, 40, 1, true, thetaStart, Math.PI - windowAngle - thetaStart),
     darkWood
   );
-  wallBand.position.y = 3.15;
-  scene.add(wallBand);
+  wallBandLeft.position.y = 3.15;
+  scene.add(wallBandLeft);
+  const wallBandRight = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.11, 3.11, 0.13, 40, 1, true, Math.PI + windowAngle, thetaStart + arc - Math.PI - windowAngle),
+    darkWood
+  );
+  wallBandRight.position.y = 3.15;
+  scene.add(wallBandRight);
 
   // Ceiling with painted stars.
   const ceiling = new THREE.Mesh(new THREE.CircleGeometry(3.1, 48), navy);
@@ -133,7 +191,12 @@ export function buildFernTower(context = {}) {
       5
     );
   }
-  addTorus(scene, 3.02, 0.05, darkWood, 0, 3.22, 0, { rx: Math.PI / 2, tubularSegments: 40 });
+  const rimArc = Math.PI * 2 - 0.7;
+  const rimTorus = new THREE.Mesh(new THREE.TorusGeometry(3.02, 0.05, 8, 48, rimArc), darkWood);
+  rimTorus.position.y = 3.22;
+  rimTorus.rotation.set(Math.PI / 2, 0, -Math.PI / 2 + 0.35);
+  rimTorus.castShadow = true;
+  scene.add(rimTorus);
   addCylinder(scene, 0.1, 0.14, 0.62, darkWood, 0, 3.5, 0);
 
   // Front arch posts.
@@ -147,11 +210,15 @@ export function buildFernTower(context = {}) {
   windowGroup.position.set(0, 2.25, -2.98);
   scene.add(windowGroup);
   const glassMaterial = new THREE.MeshStandardMaterial({
-    map: context.windowTexture || windowTexture('night'),
-    roughness: context.windowTexture ? 0.2 : 0.6,
-    metalness: context.windowTexture ? 0.14 : 0,
-    emissive: new THREE.Color('#7c9bd6'),
-    emissiveIntensity: context.windowTexture ? 0.06 : 0.28,
+    color: '#e6efff',
+    transparent: true,
+    opacity: 0.1,
+    roughness: 0.06,
+    metalness: 0.05,
+    emissive: new THREE.Color('#9bbcff'),
+    emissiveIntensity: 0.03,
+    depthWrite: false,
+    side: THREE.DoubleSide,
   });
   const windowBuild = makeWindow({
     width: 1.5,
@@ -161,20 +228,6 @@ export function buildFernTower(context = {}) {
     depth: 0.11,
   });
   windowGroup.add(windowBuild.group);
-  const windowGlow = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: glyphTexture('☾'),
-      color: '#dbe8ff',
-      transparent: true,
-      opacity: 0.35,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      toneMapped: false,
-    })
-  );
-  windowGlow.position.set(0.26, 0.42, 0.18);
-  windowGlow.scale.setScalar(0.33);
-  windowGroup.add(windowGlow);
   addBox(windowGroup, 1.85, 0.1, 0.34, wood, 0, -1.17, 0.04);
   for (let i = 0; i < 2; i++) {
     addCylinder(windowGroup, 0.06, 0.07, 0.15, mat('#809a86', { roughness: 0.9 }), -0.5 + i * 0.16, -1.08, 0.08);
@@ -711,7 +764,6 @@ export function buildFernTower(context = {}) {
     stoveLightPulse = Math.max(0, stoveLightPulse - dt * 0.9);
     deskFlame.scale.set(1, 0.9 + Math.sin(elapsed * 9.3) * 0.1, 1);
     deskLight.intensity = 0.42 + Math.sin(elapsed * 7.1) * 0.06;
-    windowGlow.material.opacity = 0.25 + Math.sin(elapsed * 1.1) * 0.05;
     ceilingStars.group.rotation.z = elapsed * 0.002;
     telescopeBob(elapsed);
   }

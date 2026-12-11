@@ -15,7 +15,6 @@ import { Effects } from './systems/Effects.js';
 import { Interactions } from './systems/Interactions.js';
 import { UI } from './ui/UI.js';
 import { InteriorView } from './interiors/InteriorView.js';
-import { OutsideView } from './interiors/OutsideView.js';
 import { WEATHERS } from './world/Layout.js';
 
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
@@ -45,7 +44,6 @@ let weather;
 let effects;
 let interactions;
 let interiorView;
-let outsideView;
 let ui;
 let booting = false;
 let lastTime = 0;
@@ -177,11 +175,7 @@ async function boot() {
         ui.showInteriorTooltip(info);
       },
     });
-    outsideView = new OutsideView({
-      renderer: engine.renderer,
-      scene: engine.scene,
-    });
-    interiorView.setWindowSource(outsideView);
+    interiorView.setWorld(engine.scene);
 
     interactions = new Interactions({
       engine,
@@ -283,7 +277,6 @@ async function boot() {
       effects,
       interactions,
       interiorView,
-      outsideView,
       ui,
       openInterior,
       closeInterior,
@@ -310,10 +303,6 @@ function openInterior(house) {
   if (!interiorView) return;
   ui.hideTooltip();
   if (interactions) interactions.hideHover();
-  if (outsideView) {
-    outsideView.setHouse(house);
-    outsideView.capture();
-  }
   ui.openInterior(house, { kicker: 'A door left ajar', hint: 'Looking around…' });
   interiorView.open(house.interiorId || house.id);
   if (interactions) interactions.setEnabled(false);
@@ -384,8 +373,7 @@ function loop(now) {
     collectibles.update(dt, elapsed, state);
     wildlife.update(dt, elapsed, state);
     effects.update(dt);
-    island.update(dt, elapsed, { wind: state.wind });
-    if (outsideView) outsideView.update(dt);
+    island.update(dt, elapsed, { wind: state.wind, snow: state.snow });
     interiorView.update(dt);
     interiorView.render();
     ui.update(state);
@@ -429,7 +417,6 @@ function loop(now) {
 window.addEventListener('beforeunload', () => {
   if (engine) engine.dispose();
   if (interiorView) interiorView.dispose();
-  if (outsideView) outsideView.dispose();
   if (interactions) interactions.dispose();
 });
 

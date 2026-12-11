@@ -124,6 +124,7 @@ export class Village {
     this.interactiveMeshes = [];
     this.lanternSprites = [];
     this.roofSnowUniforms = [];
+    this.snowCaps = [];
     this.random = mulberry32(4102);
     this.smokePuffs = [];
     this.hoveredHouse = null;
@@ -292,6 +293,32 @@ export class Village {
     });
     this.roofRound = this.thatchMat;
     this.roofSnowUniforms.push(addSnowShader(this.roofCottage), addSnowShader(this.roofTower), addSnowShader(this.roofRound));
+
+    this.snowMat = new THREE.MeshStandardMaterial({
+      color: '#f1f5fa',
+      roughness: 0.88,
+      metalness: 0,
+      flatShading: true,
+    });
+    this.snowLumpGeo = new THREE.SphereGeometry(1, 8, 5);
+  }
+
+  addRoofSnow(group, lumps) {
+    const snowGroup = new THREE.Group();
+    for (const lump of lumps) {
+      const mesh = new THREE.Mesh(this.snowLumpGeo, this.snowMat);
+      mesh.position.set(lump.x, lump.y, lump.z);
+      mesh.scale.set(lump.sx, lump.sy, lump.sz);
+      if (lump.rz) mesh.rotation.z = lump.rz;
+      if (lump.ry) mesh.rotation.y = lump.ry;
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      snowGroup.add(mesh);
+    }
+    snowGroup.visible = false;
+    group.add(snowGroup);
+    this.snowCaps.push(snowGroup);
+    return snowGroup;
   }
 
   addBox(parent, w, h, d, material, x, y, z, rotY = 0, rotZ = 0) {
@@ -773,6 +800,15 @@ export class Village {
     ridge.rotation.x = Math.PI / 2;
     ridge.position.set(0, 0.18 + H + rh + 0.02, 0);
     group.add(ridge);
+    this.addRoofSnow(group, [
+      { x: 0, y: 1.87, z: -0.55, sx: 0.33, sy: 0.085, sz: 0.22 },
+      { x: 0, y: 1.885, z: 0.02, sx: 0.4, sy: 0.095, sz: 0.27 },
+      { x: 0, y: 1.86, z: 0.58, sx: 0.3, sy: 0.075, sz: 0.2 },
+      { x: -0.31, y: 1.665, z: 0.18, sx: 0.24, sy: 0.06, sz: 0.2, rz: 0.42 },
+      { x: 0.31, y: 1.665, z: -0.34, sx: 0.24, sy: 0.06, sz: 0.2, rz: -0.42 },
+      { x: -0.64, y: 1.465, z: 0.5, sx: 0.22, sy: 0.065, sz: 0.17, rz: 0.55 },
+      { x: 0.64, y: 1.465, z: -0.2, sx: 0.22, sy: 0.065, sz: 0.17, rz: -0.55 },
+    ]);
 
     // A little round attic window in the gable.
     const attic = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.025, 5, 18), this.darkWoodMat);
@@ -860,6 +896,13 @@ export class Village {
     const finial = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 6), this.brassMat);
     finial.position.y = 1.7;
     group.add(finial);
+    this.addRoofSnow(group, [
+      { x: 0, y: 2.08, z: 0, sx: 0.28, sy: 0.18, sz: 0.28 },
+      { x: 0.52, y: 1.72, z: 0.18, sx: 0.22, sy: 0.14, sz: 0.2 },
+      { x: -0.45, y: 1.78, z: -0.1, sx: 0.24, sy: 0.15, sz: 0.22 },
+      { x: 0.08, y: 1.72, z: -0.55, sx: 0.2, sy: 0.13, sz: 0.18 },
+      { x: 0.05, y: 1.63, z: 0.64, sx: 0.17, sy: 0.1, sz: 0.15 },
+    ]);
 
     // Round door and windows.
     const doorAngle = 0.15;
@@ -944,6 +987,12 @@ export class Village {
     roofRim.rotation.x = Math.PI / 2;
     roofRim.position.y = 2.12;
     group.add(roofRim);
+    this.addRoofSnow(group, [
+      { x: 0, y: 2.79, z: 0, sx: 0.22, sy: 0.15, sz: 0.22 },
+      { x: 0.34, y: 2.48, z: 0.16, sx: 0.17, sy: 0.11, sz: 0.16 },
+      { x: -0.35, y: 2.46, z: -0.14, sx: 0.16, sy: 0.1, sz: 0.15 },
+      { x: 0.05, y: 2.39, z: -0.5, sx: 0.14, sy: 0.08, sz: 0.13 },
+    ]);
 
     // Weather vane.
     const vanePole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.55, 4), this.ironMat);
@@ -1617,6 +1666,11 @@ export class Village {
     this.villageLight.intensity = night * 4.2;
     this.dockLight.intensity = night * 1.8;
     for (const uniform of this.roofSnowUniforms) uniform.value = snow;
+    const snowGrow = clamp((snow - 0.02) / 0.55, 0, 1);
+    for (const cap of this.snowCaps) {
+      cap.visible = snowGrow > 0.01;
+      cap.scale.setScalar(0.35 + snowGrow * 0.65);
+    }
 
     for (const puff of this.smokePuffs) {
       const p = puff.userData;

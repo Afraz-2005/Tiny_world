@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { POND, STREAM, STREAM_POINTS, WATERFALL_TOP, WATERFALL_DIR, TAU_CONST, streamHeight } from './Layout.js';
+import { POND, STREAM, STREAM_POINTS, WATERFALL_TOP, WATERFALL_DIR, CREST_OUT, CREST_DROP, CREST_ANGLE, TAU_CONST, streamHeight } from './Layout.js';
 import { terrainHeight } from './heightfield.js';
 import { createWaterMaterial, createWaterfallMaterial } from '../utils/shaders.js';
 import { glowTexture, softDotTexture } from '../utils/textures.js';
-import { stoneTexture, foamTexture, koiTexture } from '../utils/brushTextures.js';
+import { stoneTexture, koiTexture } from '../utils/brushTextures.js';
 import { mulberry32, damp, clamp, smoothstep, TAU } from '../utils/math.js';
 
 function createPondGeometry(radius, rings = 22, segments = 88) {
@@ -49,6 +49,7 @@ function createStreamMaterial() {
       uTime: { value: 0 },
       uWater: { value: new THREE.Color('#5fb8b1') },
       uDeep: { value: new THREE.Color('#2b7d8b') },
+      uSky: { value: new THREE.Color('#cfe3e8') },
       uSun: { value: new THREE.Color('#fff1c6') },
       uRain: { value: 0 },
       uOpacity: { value: 0.9 },
@@ -68,6 +69,7 @@ function createStreamMaterial() {
       uniform float uTime;
       uniform vec3 uWater;
       uniform vec3 uDeep;
+      uniform vec3 uSky;
       uniform vec3 uSun;
       uniform float uRain;
       uniform float uOpacity;
@@ -95,18 +97,26 @@ function createStreamMaterial() {
         float edgeFoam = smoothstep(0.2, 0.02, min(vUv.x, 1.0 - vUv.x));
         float sparkle = smoothstep(0.9, 1.0, sin(vUv.y * 36.0 - uTime * 3.2 + n * 6.28)) * 0.16;
         float lip = smoothstep(0.925, 1.0, vUv.y);
-        // The first hand-span sits inside the pond: fade it in so the stream
-        // grows out of the lake instead of ending on top of it.
-        float mouthFade = smoothstep(0.0, 0.085, vUv.y);
+        float spill = smoothstep(0.97, 1.14, vUv.y);
+        // The first third of the stream lies inside the pond. Fade it in over
+        // that whole run and match the pond's colour at the mouth, so the flow
+        // is fed by the lake instead of appearing as a ribbon laid on top of it.
+        float mouth = smoothstep(0.0, 0.5, vUv.y);
         float centre = 1.0 - abs(vUv.x - 0.5) * 1.7;
         vec3 hi = mix(vec3(0.84, 0.97, 0.96), vec3(0.45, 0.61, 0.65), uNight);
         vec3 foamCol = mix(vec3(0.9, 0.99, 0.98), vec3(0.5, 0.66, 0.7), uNight);
-        vec3 col = mix(uDeep, uWater, 0.5 + n * 0.5);
-        col *= 0.9 + centre * 0.12;
-        col = mix(col, hi, stripe * 0.36 + edgeFoam * 0.26 + sparkle + streak * 0.9);
-        col = mix(col, foamCol, lip * (0.2 + stripe * 0.22) + edgeFoam * 0.06);
-        col += uSun * stripe * 0.05 * (1.0 - uNight * 0.8);
-        float alpha = (0.64 + stripe * 0.18 + edgeFoam * 0.18 + lip * 0.22) * uOpacity * mouthFade;
+        vec3 base = mix(uDeep, uWater, 0.5 + n * 0.5);
+        base = mix(base, uSky, 0.16 + 0.06 * n);
+        vec3 col = base * (0.9 + centre * 0.12);
+        col = mix(col, hi, stripe * 0.22 + edgeFoam * 0.18 + sparkle * 0.85 + streak * 0.55);
+        col = mix(col, foamCol, lip * (0.2 + stripe * 0.22) + spill * 0.4 + edgeFoam * 0.05);
+        col += uSun * stripe * 0.04 * (1.0 - uNight * 0.8);
+        float alpha = (0.7 + stripe * 0.12 + edgeFoam * 0.12 + lip * 0.22 + spill * 0.12) * uOpacity;
+        alpha *= mouth;
+        // Feather the banks so the water sinks into the soil rather than
+        // ending on a cut-out edge.
+        float edgeSoft = smoothstep(0.0, 0.075, min(vUv.x, 1.0 - vUv.x));
+        alpha *= mix(0.45, 1.0, edgeSoft);
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -154,6 +164,26 @@ export class Water {
     const uvs = [];
     const indices = [];
     const across = this.lowPower ? 3 : 5;
+    const lipRows = this.lowPower ? 5 : 8;
+    const last = STREAM_POINTS[STREAM_POINTS.length - 1];
+    const before = STREAM_POINTS[STREAM_POINTS.length - 2];
+    const lastDx = last.x - before.x;
+    const lastDz = last.z - before.z;
+    const lastLen = Math.hypot(lastDx, lastDz) || 1;
+    const dirX = lastDx / lastLen;
+    const dirZ = lastDz / lastLen;
+    const lipNx = -dirZ;
+    const lipNz = dirX;
+
+    const pushRow = (x, z, y, width, v) => {
+      for (let a = 0; a < across; a++) {
+        const offset = (a / (across - 1) - 0.5) * width;
+        const arch = a === 1 || a === across - 2 ? 0.006 : 0;
+        positions.push(x + lipNx * offset, y + arch, z + lipNz * offset);
+        uvs.push(a / (across - 1), v);
+      }
+    };
+
     for (let i = 0; i < STREAM_POINTS.length; i++) {
       const p = STREAM_POINTS[i];
       const prev = STREAM_POINTS[Math.max(0, i - 1)];
@@ -174,7 +204,33 @@ export class Water {
         uvs.push(a / (across - 1), p.t);
       }
     }
-    for (let i = 0; i < STREAM_POINTS.length - 1; i++) {
+
+    // Round the last hand-span of the stream over the sill. The surface follows
+    // a circular spillway: it starts flat, tips over the lip, and leaves the
+    // rock at exactly the angle the falling sheet begins with. No shelf, no
+    // crease, and no widening apron.
+    const endWidth = STREAM.width * (0.95 + 0.035 * Math.sin(29.0 + 1.2));
+    // The lip necks in a touch as it turns over. The fall is tucked just
+    // inside that width so it grows out of the crest, not from a wider shelf.
+    const fallTopWidth = endWidth * 0.985;
+    const spillRadius = CREST_OUT / Math.sin(CREST_ANGLE);
+    for (let s = 1; s <= lipRows; s++) {
+      const t = s / lipRows;
+      const a = t * CREST_ANGLE;
+      const drift = spillRadius * Math.sin(a);
+      const drop = spillRadius * (1 - Math.cos(a));
+      const width = endWidth + (fallTopWidth - endWidth) * smoothstep(0, 1, t);
+      pushRow(
+        last.x + dirX * drift,
+        last.z + dirZ * drift,
+        streamHeight(1) + 0.012 - drop,
+        width,
+        1 + t * 0.16
+      );
+    }
+
+    const totalRows = STREAM_POINTS.length + lipRows;
+    for (let i = 0; i < totalRows - 1; i++) {
       for (let a = 0; a < across - 1; a++) {
         const i0 = i * across + a;
         const i1 = i * across + a + 1;
@@ -453,8 +509,10 @@ export class Water {
     const GRAVITY = 9.8;
     const FALL_TIME = 1.3;
     const FLOW_SPEED = 0.95;
-    this.fallBottomY = WATERFALL_TOP.y - 0.5 * GRAVITY * FALL_TIME * FALL_TIME;
-    this.fallDrift = FLOW_SPEED * FALL_TIME;
+    const FALL_VY = FLOW_SPEED * Math.tan(CREST_ANGLE);
+    this.crestSpillY = WATERFALL_TOP.y + 0.012 - CREST_DROP;
+    this.fallBottomY = this.crestSpillY - FALL_VY * FALL_TIME - 0.5 * GRAVITY * FALL_TIME * FALL_TIME;
+    this.fallDrift = CREST_OUT + FLOW_SPEED * FALL_TIME;
     const rows = this.lowPower ? 26 : 46;
     const across = this.lowPower ? 3 : 7;
     const perpX = -WATERFALL_DIR.z;
@@ -467,16 +525,19 @@ export class Water {
       for (let i = 0; i <= rows; i++) {
         const u = i / rows;
         const t = u * FALL_TIME * timeScale;
-        const drift = FLOW_SPEED * t + outward;
+        // Tuck the first few rows up under the crest so the sheet emerges
+        // from inside the spill instead of butting against a cut edge.
+        const lead = Math.max(0, 1 - u / 0.11);
+        const drift = CREST_OUT + FLOW_SPEED * t + outward - lead * 0.045;
         const centerX = WATERFALL_TOP.x + WATERFALL_DIR.x * drift;
         const centerZ = WATERFALL_TOP.z + WATERFALL_DIR.z * drift;
-        const centerY = WATERFALL_TOP.y + 0.006 - 0.5 * GRAVITY * t * t;
+        const centerY = this.crestSpillY + lead * 0.035 - FALL_VY * t - 0.5 * GRAVITY * t * t;
         const width = STREAM.width * widthScale * (1.06 - 0.19 * u);
         for (let a = 0; a < across; a++) {
           const f = a / (across - 1);
           const off = (f - 0.5) * width;
-          const bow = Math.cos((f - 0.5) * Math.PI) * 0.055 * bowScale * (1 - u * 0.55);
-          const edgeDrop = Math.pow((f - 0.5) * 2, 2) * 0.012 * (1 - u * 0.6);
+          const bow = Math.cos((f - 0.5) * Math.PI) * 0.055 * bowScale * (1 - u * 0.55) * smoothstep(0, 0.1, u);
+          const edgeDrop = Math.pow((f - 0.5) * 2, 2) * 0.012 * (1 - u * 0.6) * smoothstep(0, 0.08, u);
           positions.push(
             centerX + perpX * off + WATERFALL_DIR.x * bow,
             centerY - edgeDrop,
@@ -508,7 +569,7 @@ export class Water {
     matBack.uniforms.uSpeed.value = 0.82;
     this.waterfallBackMaterial = matBack;
     this.mats.push(matBack);
-    const back = new THREE.Mesh(makeRibbon({ widthScale: 1.16, outward: -0.055, timeScale: 1.035, bowScale: 0.7 }), matBack);
+    const back = new THREE.Mesh(makeRibbon({ widthScale: 0.9, outward: -0.03, timeScale: 1.035, bowScale: 0.7 }), matBack);
     back.renderOrder = 3;
     this.group.add(back);
 
@@ -516,84 +577,12 @@ export class Water {
     matFront.uniforms.uOpacity.value = 0.86;
     this.waterfallMaterial = matFront;
     this.mats.push(matFront);
-    const front = new THREE.Mesh(makeRibbon({ widthScale: 0.98, outward: 0.025 }), matFront);
+    const front = new THREE.Mesh(makeRibbon({ widthScale: 0.855, outward: 0 }), matFront);
     front.renderOrder = 4;
     this.group.add(front);
 
-    // A short, rounded apron carries the stream over the lip. Without it the
-    // flat stream meets the falling sheet at a hard right angle and the crest
-    // reads as two separate pieces of water.
-    {
-      const apronRows = 7;
-      const apronCols = 9;
-      const apronPos = [];
-      const apronUv = [];
-      const apronIdx = [];
-      for (let i = 0; i < apronRows; i++) {
-        const u = i / (apronRows - 1);
-        const drift = -0.2 + u * 0.55;
-        const y = WATERFALL_TOP.y + 0.018 - smoothstep(0, 1, u) * 0.15 - u * u * 0.04;
-        const width = STREAM.width * (1.08 + Math.sin(Math.PI * u) * 0.09) * 0.5;
-        for (let c = 0; c < apronCols; c++) {
-          const f = c / (apronCols - 1);
-          const off = (f - 0.5) * width * 2;
-          const bow = Math.cos((f - 0.5) * Math.PI) * 0.03 * (1 - u * 0.4);
-          apronPos.push(
-            WATERFALL_TOP.x + WATERFALL_DIR.x * drift + perpX * off + WATERFALL_DIR.x * bow,
-            y - Math.pow((f - 0.5) * 2, 2) * 0.01,
-            WATERFALL_TOP.z + WATERFALL_DIR.z * drift + perpZ * off + WATERFALL_DIR.z * bow
-          );
-          apronUv.push(f, 0.035 + u * 0.26);
-        }
-      }
-      for (let i = 0; i < apronRows - 1; i++) {
-        for (let c = 0; c < apronCols - 1; c++) {
-          const i0 = i * apronCols + c;
-          const i1 = i * apronCols + c + 1;
-          const i2 = (i + 1) * apronCols + c;
-          const i3 = (i + 1) * apronCols + c + 1;
-          apronIdx.push(i0, i2, i1, i1, i2, i3);
-        }
-      }
-      const apronGeo = new THREE.BufferGeometry();
-      apronGeo.setAttribute('position', new THREE.Float32BufferAttribute(apronPos, 3));
-      apronGeo.setAttribute('uv', new THREE.Float32BufferAttribute(apronUv, 2));
-      apronGeo.setIndex(apronIdx);
-      apronGeo.computeVertexNormals();
-      const apron = new THREE.Mesh(apronGeo, matFront);
-      apron.renderOrder = 4;
-      this.group.add(apron);
-    }
-
-    // Painted foam gathers at the brink and slides over with the water.
-    const crestTex = foamTexture().clone();
-    crestTex.needsUpdate = true;
-    crestTex.wrapS = crestTex.wrapT = THREE.RepeatWrapping;
-    crestTex.repeat.set(1.6, 1.1);
-    const crestMat = new THREE.MeshBasicMaterial({
-      map: crestTex,
-      color: '#f6fffd',
-      transparent: true,
-      opacity: 0.62,
-      depthWrite: false,
-      toneMapped: false,
-    });
-    const crestGeo = new THREE.PlaneGeometry(1.5, 1.05);
-    crestGeo.rotateX(-Math.PI / 2);
-    crestGeo.rotateY(Math.atan2(WATERFALL_DIR.x, WATERFALL_DIR.z));
-    const crest = new THREE.Mesh(crestGeo, crestMat);
-    crest.position.set(
-      WATERFALL_TOP.x - WATERFALL_DIR.x * 0.16,
-      WATERFALL_TOP.y + 0.032,
-      WATERFALL_TOP.z - WATERFALL_DIR.z * 0.16
-    );
-    crest.renderOrder = 5;
-    this.crestFoam = crest;
-    this.crestFoamMaterial = crestMat;
-    this.group.add(crest);
-
-    // Small wet boulders frame the brink without cutting a bar across the
-    // falling water.
+    // Wet boulders frame the brink without cutting a bar across the falling
+    // water. They sit a little downstream of the sill so the spill stays open.
     const lipRockMat = new THREE.MeshStandardMaterial({
       map: stoneTexture('#5e574b'),
       bumpMap: stoneTexture('#5e574b'),
@@ -604,20 +593,20 @@ export class Water {
       flatShading: true,
     });
     for (const side of [-1, 1]) {
-      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.2, 0), lipRockMat);
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, 0), lipRockMat);
       rock.position.set(
-        WATERFALL_TOP.x + perpX * side * 0.62 - WATERFALL_DIR.x * 0.16,
-        WATERFALL_TOP.y - 0.12,
-        WATERFALL_TOP.z + perpZ * side * 0.62 - WATERFALL_DIR.z * 0.16
+        WATERFALL_TOP.x + perpX * side * 0.76 + WATERFALL_DIR.x * (CREST_OUT * 0.35),
+        WATERFALL_TOP.y - 0.18,
+        WATERFALL_TOP.z + perpZ * side * 0.76 + WATERFALL_DIR.z * (CREST_OUT * 0.35)
       );
-      rock.scale.set(1.1, 0.75, 0.9);
+      rock.scale.set(1.05, 0.7, 0.9);
       rock.rotation.set(0.4 * side, side * 0.9, 0.2);
       rock.castShadow = true;
       rock.receiveShadow = true;
       this.group.add(rock);
     }
 
-    // Small wet boulders frame the lip without swallowing the crest.
+    // A second, mossier pair sits back on the bank and frames the channel.
     const stoneTex = stoneTexture('#6f6759');
     const stoneMat = new THREE.MeshStandardMaterial({
       map: stoneTex,
@@ -628,11 +617,11 @@ export class Water {
       flatShading: true,
     });
     for (const side of [-1, 1]) {
-      const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(0.34, 0), stoneMat);
+      const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), stoneMat);
       boulder.position.set(
-        WATERFALL_TOP.x + perpX * side * 0.7,
-        WATERFALL_TOP.y - 0.19,
-        WATERFALL_TOP.z + perpZ * side * 0.7
+        WATERFALL_TOP.x + perpX * side * 0.88 - WATERFALL_DIR.x * 0.3,
+        WATERFALL_TOP.y - 0.2,
+        WATERFALL_TOP.z + perpZ * side * 0.88 - WATERFALL_DIR.z * 0.3
       );
       boulder.scale.set(1.0, 0.52, 0.86);
       boulder.rotation.set(this.random() * 0.7, this.random() * 3, this.random() * 0.3);
@@ -993,9 +982,10 @@ export class Water {
       const u = this.streamMaterial.uniforms;
       u.uTime.value = time;
       u.uRain.value = rain;
-      u.uOpacity.value = 0.86;
-      u.uWater.value.setHSL(0.49, 0.4, 0.47 - night * 0.18);
-      u.uDeep.value.setHSL(0.54, 0.44, 0.3 - night * 0.1);
+      u.uOpacity.value = 0.84;
+      u.uSky.value.copy(skyColor);
+      u.uWater.value.setHSL(0.49, 0.4 - night * 0.12, 0.48 - night * 0.18);
+      u.uDeep.value.setHSL(0.54, 0.5 - night * 0.18, 0.26 - night * 0.1);
       u.uSun.value.copy(sunColor);
       u.uNight.value = night;
     }
@@ -1015,12 +1005,6 @@ export class Water {
       this.waterfallBackMaterial.uniforms.uColor.value.setHSL(0.5, 0.26, 0.8 - night * 0.28);
       this.waterfallBackMaterial.uniforms.uDeep.value.setHSL(0.53, 0.46, 0.58 - night * 0.22);
       this.waterfallBackMaterial.uniforms.uTop.value.setHSL(0.49, 0.38, 0.46 - night * 0.18);
-    }
-    if (this.crestFoamMaterial) {
-      this.crestFoamMaterial.map.offset.y = -(time * 0.16) % 1;
-      this.crestFoamMaterial.map.offset.x = Math.sin(time * 0.23) * 0.03;
-      this.crestFoamMaterial.opacity = 0.5 + Math.sin(time * 1.6) * 0.09 - night * 0.12;
-      this.crestFoamMaterial.color.setRGB(1, 0.97 - night * 0.08, 0.95 - night * 0.1);
     }
     for (const foam of this.foamMats) {
       foam.mat.color.copy(foam.base).lerp(this.foamNight, night * 0.85);

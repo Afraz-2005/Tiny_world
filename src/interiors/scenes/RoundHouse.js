@@ -4,7 +4,6 @@ import {
   wallTexture,
   stoneWallTexture,
   rugTexture,
-  windowTexture,
 } from '../interiorAssets.js';
 import {
   mat,
@@ -87,13 +86,57 @@ export function buildRoundHouse(context = {}) {
   lowerWall.receiveShadow = true;
   lowerWall.castShadow = true;
   scene.add(lowerWall);
-  const upperWall = new THREE.Mesh(
-    new THREE.CylinderGeometry(3.44, 3.46, 1.95, 40, 1, true, thetaStart, arc),
-    mat('#ffffff', { map: wallTexture(), roughness: 0.98, side: THREE.DoubleSide })
+  const upperMat = mat('#ffffff', { map: wallTexture(), roughness: 0.98, side: THREE.DoubleSide });
+  const windowGap = 0.215;
+  const upperWallLeft = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.44, 3.46, 1.95, 40, 1, true, thetaStart, Math.PI - windowGap - thetaStart),
+    upperMat
   );
-  upperWall.position.y = 2.125;
-  upperWall.receiveShadow = true;
-  scene.add(upperWall);
+  upperWallLeft.position.y = 2.125;
+  upperWallLeft.receiveShadow = true;
+  scene.add(upperWallLeft);
+  const upperWallRight = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.44, 3.46, 1.95, 40, 1, true, Math.PI + windowGap, thetaStart + arc - Math.PI - windowGap),
+    upperMat
+  );
+  upperWallRight.position.y = 2.125;
+  upperWallRight.receiveShadow = true;
+  scene.add(upperWallRight);
+  const windowSillBottom = 1.37;
+  const windowSillTop = 2.79;
+  const upperWallUnder = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.44, 3.46, windowSillBottom - 1.15, 40, 1, true, Math.PI - windowGap, windowGap * 2),
+    upperMat
+  );
+  upperWallUnder.position.y = (1.15 + windowSillBottom) / 2;
+  upperWallUnder.receiveShadow = true;
+  scene.add(upperWallUnder);
+  const upperWallOver = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.44, 3.46, 3.1 - windowSillTop, 40, 1, true, Math.PI - windowGap, windowGap * 2),
+    upperMat
+  );
+  upperWallOver.position.y = (windowSillTop + 3.1) / 2;
+  upperWallOver.receiveShadow = true;
+  scene.add(upperWallOver);
+  {
+    // The cut is rectangular so the curved wall stays simple; this plate
+    // fills its corners around the circular opening.
+    const plate = new THREE.Shape();
+    const half = 0.72;
+    plate.moveTo(-half, -half);
+    plate.lineTo(half, -half);
+    plate.lineTo(half, half);
+    plate.lineTo(-half, half);
+    plate.closePath();
+    const hole = new THREE.Path();
+    hole.absarc(0, 0, 0.7, 0, Math.PI * 2, true);
+    plate.holes.push(hole);
+    const plateGeo = new THREE.ExtrudeGeometry(plate, { depth: 0.02, bevelEnabled: false, curveSegments: 24 });
+    const filler = new THREE.Mesh(plateGeo, upperMat);
+    filler.position.set(0, 2.08, -3.44);
+    filler.receiveShadow = true;
+    scene.add(filler);
+  }
   const band = new THREE.Mesh(
     new THREE.CylinderGeometry(3.5, 3.5, 0.14, 40, 1, true, thetaStart, arc),
     wood
@@ -147,11 +190,15 @@ export function buildRoundHouse(context = {}) {
   scene.add(windowGroup);
   addTorus(windowGroup, 0.62, 0.075, darkWood, 0, 0, 0, { tubularSegments: 32 });
   const glassMaterial = new THREE.MeshStandardMaterial({
-    map: context.windowTexture || windowTexture('day'),
-    roughness: context.windowTexture ? 0.2 : 0.7,
-    metalness: context.windowTexture ? 0.14 : 0,
-    emissive: new THREE.Color('#ffca84'),
-    emissiveIntensity: context.windowTexture ? 0.08 : 0.3,
+    color: '#eaf4ff',
+    transparent: true,
+    opacity: 0.1,
+    roughness: 0.06,
+    metalness: 0.05,
+    emissive: new THREE.Color('#a9c4ff'),
+    emissiveIntensity: 0.03,
+    depthWrite: false,
+    side: THREE.DoubleSide,
   });
   const glass = new THREE.Mesh(new THREE.CircleGeometry(0.55, 36), glassMaterial);
   glass.position.z = 0.012;

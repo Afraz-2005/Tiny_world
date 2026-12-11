@@ -74,6 +74,7 @@ export class Island {
       metalness: 0,
       flatShading: true,
     });
+    this.snowUniform = addSnowShader(this.underMaterial);
     this.rockDropMaterial = new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: rockTex,
@@ -605,7 +606,8 @@ export class Island {
     return this.majorRock;
   }
 
-  update(dt, time, { wind = 0 } = {}) {
+  update(dt, time, { wind = 0, snow = 0 } = {}) {
+    if (this.snowUniform) this.snowUniform.value = snow;
     for (const rock of this.floatingRocks) {
       const { baseY, phase, bobSpeed, bobAmount, spin } = rock.userData;
       rock.position.y = baseY + Math.sin(time * bobSpeed + phase) * bobAmount;

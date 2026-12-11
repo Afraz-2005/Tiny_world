@@ -9,6 +9,9 @@
     "build": "vite build",
     "preview": "vite preview --host"
   },
+  "engines": {
+    "node": "22.x"
+  },
   "dependencies": {
     "three": "^0.180.0"
   },

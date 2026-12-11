@@ -19,7 +19,7 @@ export class InteriorView {
     this.onTooltip = onTooltip || (() => {});
     this.isOpen = false;
     this.currentId = null;
-    this.windowSource = null;
+    this.worldScene = null;
     this.scenes = {};
     this.current = null;
     this.elapsed = 0;
@@ -40,6 +40,7 @@ export class InteriorView {
       powerPreference: 'high-performance',
     });
     this.renderer.setClearColor(0x000000, 0);
+    this.renderer.autoClear = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
@@ -49,6 +50,7 @@ export class InteriorView {
     this.renderer.setPixelRatio(this.pixelRatio);
 
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 60);
+    this.worldCamera = new THREE.PerspectiveCamera(40, 1, 0.1, 420);
     this.targetTheta = 0;
     this.theta = 0;
     this.targetPhi = 1.35;
@@ -56,6 +58,7 @@ export class InteriorView {
     this.targetRadius = 6.5;
     this.radius = 6.5;
     this.cameraTarget = new THREE.Vector3(0, 1.3, 0);
+    this.worldScale = 1.35;
 
     this.hoverHalo = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -96,17 +99,14 @@ export class InteriorView {
     );
   }
 
-  setWindowSource(source) {
-    this.windowSource = source;
+  setWorld(scene) {
+    this.worldScene = scene;
   }
 
   buildScene(id) {
     const builder = BUILDERS[id];
     if (!builder) return null;
-    const context = {
-      windowTexture: this.windowSource ? this.windowSource.texture : null,
-    };
-    const data = builder(context);
+    const data = builder({});
     data.scene.add(this.hoverHalo);
     data.scene.userData.hotspotList = data.hotspots;
     this.scenes[id] = data;
@@ -299,6 +299,26 @@ export class InteriorView {
 
   render() {
     if (!this.current) return;
+    this.renderer.clear(true, true, true);
+    // The room is a cutaway sitting in the live world. Render the real island
+    // first with a camera matched to the room camera, then lay the room over
+    // it. Window openings are genuine holes, so the world seen through them is
+    // the same world, with the same weather and light, at the same parallax.
+    if (this.worldScene) {
+      const worldCamera = this.worldCamera;
+      const s = this.worldScale;
+      worldCamera.position.set(
+        this.cameraTarget.x + (this.camera.position.x - this.cameraTarget.x) * s,
+        this.cameraTarget.y + (this.camera.position.y - this.cameraTarget.y) * s,
+        this.cameraTarget.z + (this.camera.position.z - this.cameraTarget.z) * s
+      );
+      worldCamera.quaternion.copy(this.camera.quaternion);
+      worldCamera.fov = this.camera.fov;
+      worldCamera.aspect = this.camera.aspect;
+      worldCamera.updateProjectionMatrix();
+      this.renderer.render(this.worldScene, worldCamera);
+      this.renderer.clearDepth();
+    }
     this.renderer.render(this.current.scene, this.camera);
   }
 

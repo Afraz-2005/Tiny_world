@@ -105,6 +105,38 @@ export function archGeometry(width, height, depth = 0.03) {
   return geo;
 }
 
+// An arch-shaped picture frame: the outer arch minus the opening. Unlike a
+// solid plaque, this leaves the middle genuinely open, so whatever is behind
+// the wall can be seen through the glass.
+export function archRingGeometry(outerWidth, outerHeight, innerWidth, innerHeight, depth = 0.03) {
+  const or = outerWidth / 2;
+  const ir = innerWidth / 2;
+  const border = (outerWidth - innerWidth) / 2;
+  const shape = new THREE.Shape();
+  shape.moveTo(-or, 0);
+  shape.lineTo(or, 0);
+  shape.lineTo(or, outerHeight - or);
+  shape.absarc(0, outerHeight - or, or, 0, Math.PI, false);
+  shape.lineTo(-or, 0);
+
+  const hole = new THREE.Path();
+  const y0 = border;
+  hole.moveTo(-ir, y0);
+  hole.lineTo(ir, y0);
+  hole.lineTo(ir, y0 + innerHeight - ir);
+  hole.absarc(0, y0 + innerHeight - ir, ir, 0, Math.PI, false);
+  hole.lineTo(-ir, y0);
+  shape.holes.push(hole);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: false,
+    curveSegments: 20,
+  });
+  geo.translate(0, -outerHeight / 2, -depth / 2);
+  return geo;
+}
+
 export function makeWindow({
   width = 1.25,
   height = 1.9,
@@ -113,7 +145,10 @@ export function makeWindow({
   depth = 0.08,
 }) {
   const group = new THREE.Group();
-  const frameOuter = new THREE.Mesh(archGeometry(width + 0.16, height + 0.16, Math.max(0.14, depth)), frameMaterial);
+  const frameOuter = new THREE.Mesh(
+    archRingGeometry(width + 0.16, height + 0.16, width, height, Math.max(0.14, depth)),
+    frameMaterial
+  );
   frameOuter.position.z = -0.085;
   frameOuter.castShadow = true;
   group.add(frameOuter);

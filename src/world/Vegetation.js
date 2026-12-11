@@ -218,26 +218,69 @@ export class Vegetation {
     this.grassSnow = addSnowShader(this.grassMaterial);
     this.grassMaterial.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.timeUniform;
-      shader.vertexShader = `uniform float uTime;\n${shader.vertexShader}`.replace(
+      // addSnowShader is replaced below, so bind its uniform by hand. The
+      // grass shader needs its own snow handling: grass cards stand upright,
+      // so "upward face" snow would never show on them. Instead the blades
+      // turn to dry straw and collect a cap of snow at the tips.
+      shader.uniforms.uSnow = this.grassSnow;
+      shader.vertexShader = `uniform float uTime;
+        uniform float uSnow;
+        varying float vGrassH;
+        varying float vGrassVar;\n${shader.vertexShader}`.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         #ifdef USE_INSTANCING
           vec3 iPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
           float bend = max(transformed.y, 0.0);
-          float sway = sin(uTime * 1.45 + iPos.x * 0.85 + iPos.z * 0.7) * 0.11
-                     + sin(uTime * 2.65 + iPos.z * 1.1) * 0.035;
+          float swayAmount = mix(1.0, 0.22, uSnow);
+          float sway = (sin(uTime * 1.45 + iPos.x * 0.85 + iPos.z * 0.7) * 0.11
+                     + sin(uTime * 2.65 + iPos.z * 1.1) * 0.035) * swayAmount;
           transformed.x += sway * bend * 0.6;
-          transformed.z += cos(uTime * 1.15 + iPos.x * 0.6) * 0.045 * bend;
+          transformed.z += cos(uTime * 1.15 + iPos.x * 0.6) * 0.045 * bend * swayAmount;
+          // Heavy snow weighs the tips down and out, so the clump collapses
+          // into a choked tuft instead of standing up like summer grass.
+          float tip = smoothstep(0.1, 0.5, transformed.y);
+          transformed.y -= uSnow * tip * 0.23;
+          transformed.x += uSnow * tip * 0.09 * sin(iPos.x * 3.1 + iPos.z * 1.7);
+          transformed.z += uSnow * tip * 0.09 * cos(iPos.z * 2.7 + iPos.x * 1.9);
+          vGrassH = clamp(transformed.y / 0.52, 0.0, 1.0);
+          vGrassVar = fract(sin(dot(iPos.xz, vec2(12.9898, 78.233))) * 43758.5453);
+        #else
+          vGrassH = clamp(transformed.y / 0.52, 0.0, 1.0);
+          vGrassVar = 0.5;
         #endif`
       );
+      shader.fragmentShader = `uniform float uSnow;
+        varying float vGrassH;
+        varying float vGrassVar;\n${shader.fragmentShader}`.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          // Summer green bleeds into the ochre of dead winter ferns.
+          vec3 deadFern = vec3(0.42, 0.35, 0.21);
+          float deadMix = smoothstep(0.02, 0.62, uSnow);
+          diffuseColor.rgb = mix(diffuseColor.rgb, deadFern, deadMix * 0.9);
+          // Snow settles in the base of the clump and caps the tips of the
+          // brushstrokes, so the meadow reads as buried rather than just dry.
+          float baseSnow = (1.0 - smoothstep(0.0, 0.3, vGrassH)) * uSnow * 0.5;
+          float cap = smoothstep(0.38, 0.92, vGrassH)
+                    * smoothstep(0.2, 0.86, uSnow)
+                    * (0.6 + 0.4 * vGrassVar);
+          vec3 snowWhite = vec3(0.90, 0.93, 0.97);
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowWhite, baseSnow);
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowWhite, cap * 0.95);
+        }`
+      );
     };
-    this.grassMaterial.customProgramCacheKey = () => 'tinygrassbrush';
+    this.grassMaterial.customProgramCacheKey = () => 'tinygrassbrush-snow';
 
     this.flowerMaterial = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.9,
       metalness: 0,
       side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 1,
     });
     this.flowerMaterial.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.flowerTimeUniform;
@@ -1450,6 +1493,11 @@ export class Vegetation {
     this.leafSnow.value = snow;
     this.needleSnow.value = snow;
     this.grassSnow.value = snow;
+
+    // Wildflowers are buried once the meadow is properly white.
+    const flowerBurial = Math.min(1, Math.max(0, (snow - 0.28) / 0.34));
+    this.flowerMaterial.opacity = 1 - flowerBurial;
+    this.flowerMaterial.depthWrite = flowerBurial < 0.55;
 
     const swayAmount = 0.008 + wind * 0.008;
     for (const agent of this.treeAgents) {

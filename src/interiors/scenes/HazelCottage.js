@@ -5,7 +5,6 @@ import {
   stoneWallTexture,
   rugTexture,
   quiltTexture,
-  windowTexture,
   paintingTexture,
 } from '../interiorAssets.js';
 import {
@@ -68,7 +67,43 @@ export function buildHazelCottage(context = {}) {
   floor.receiveShadow = true;
   addBox(scene, 7.2, 3.3, 0.25, plaster, 0, 1.65, -3.1);
   addBox(scene, 0.25, 3.3, 6.2, plaster, -3.6, 1.65, 0);
-  addBox(scene, 0.25, 3.3, 6.2, plaster, 3.6, 1.65, 0);
+  // The right-hand wall is built around a true opening. The arch frame rings
+  // this hole, so the glass in it is looking at the world rather than at wall.
+  const winZ = -0.55;
+  const winHalfW = 0.705;
+  const winHalfH = 0.98;
+  const z0 = winZ - winHalfW;
+  const z1 = winZ + winHalfW;
+  addBox(scene, 0.25, 3.3, z0 + 3.1, plaster, 3.6, 1.65, (-3.1 + z0) / 2);
+  addBox(scene, 0.25, 3.3, 3.1 - z1, plaster, 3.6, 1.65, (3.1 + z1) / 2);
+  addBox(scene, 0.25, 0.97, winHalfW * 2, plaster, 3.6, 0.485, winZ);
+  addBox(scene, 0.25, 0.37, winHalfW * 2, plaster, 3.6, 3.115, winZ);
+  {
+    // The rectangular opening has square shoulders above the arch. This outer
+    // plate fills those corners while leaving the arch itself clear.
+    const plate = new THREE.Shape();
+    plate.moveTo(-winHalfW, -winHalfH);
+    plate.lineTo(winHalfW, -winHalfH);
+    plate.lineTo(winHalfW, winHalfH);
+    plate.lineTo(-winHalfW, winHalfH);
+    plate.closePath();
+    const archW = winHalfW * 2;
+    const archH = winHalfH * 2;
+    const r = archW / 2;
+    const hole = new THREE.Path();
+    hole.moveTo(-r, -archH / 2);
+    hole.lineTo(r, -archH / 2);
+    hole.lineTo(r, archH / 2 - r);
+    hole.absarc(0, archH / 2 - r, r, 0, Math.PI, false);
+    hole.lineTo(-r, -archH / 2);
+    plate.holes.push(hole);
+    const plateGeo = new THREE.ExtrudeGeometry(plate, { depth: 0.02, bevelEnabled: false, curveSegments: 20 });
+    const cornerFill = new THREE.Mesh(plateGeo, plaster);
+    cornerFill.rotation.y = -Math.PI / 2;
+    cornerFill.position.set(3.7, 1.95, winZ);
+    cornerFill.receiveShadow = true;
+    scene.add(cornerFill);
+  }
   addBox(scene, 7.2, 0.18, 6.2, ceilingMat, 0, 3.4, 0);
 
   // Timber beams.
@@ -79,10 +114,12 @@ export function buildHazelCottage(context = {}) {
   addBox(scene, 7.1, 0.16, 0.22, darkWood, 0, 0.16, -2.94);
   for (const z of [-2.4, -0.65, 1.15, 2.75]) {
     addBox(scene, 0.15, 3.28, 0.16, darkWood, -3.47, 1.64, z);
-    addBox(scene, 0.15, 3.28, 0.16, darkWood, 3.47, 1.64, z);
+    // Leave the window bay clear of the right-hand post.
+    if (z < z0 || z > z1) addBox(scene, 0.15, 3.28, 0.16, darkWood, 3.47, 1.64, z);
   }
   addBox(scene, 0.2, 0.22, 6.0, darkWood, -3.46, 2.65, 0);
-  addBox(scene, 0.2, 0.22, 6.0, darkWood, 3.46, 2.65, 0);
+  addBox(scene, 0.2, 0.22, z0 + 3.0, darkWood, 3.46, 2.65, (-3.0 + z0) / 2);
+  addBox(scene, 0.2, 0.22, 3.0 - z1, darkWood, 3.46, 2.65, (3.0 + z1) / 2);
   for (const z of [-1.55, 0.4, 2.2]) {
     addBox(scene, 7.02, 0.17, 0.2, darkWood, 0, 3.24, z);
   }
@@ -214,13 +251,16 @@ export function buildHazelCottage(context = {}) {
   windowGroup.rotation.y = -Math.PI / 2;
   scene.add(windowGroup);
   const glassMaterial = new THREE.MeshStandardMaterial({
-    map: context.windowTexture || windowTexture('day'),
-    emissive: new THREE.Color('#ffd49b'),
-    emissiveIntensity: context.windowTexture ? 0.08 : 0.34,
-    roughness: context.windowTexture ? 0.22 : 0.7,
-    metalness: context.windowTexture ? 0.12 : 0,
+    color: '#e9f6f1',
+    transparent: true,
+    opacity: 0.11,
+    roughness: 0.08,
+    metalness: 0.04,
+    emissive: new THREE.Color('#cfe7e3'),
+    emissiveIntensity: 0.03,
+    depthWrite: false,
+    side: THREE.DoubleSide,
   });
-  glassMaterial.userData.live = Boolean(context.windowTexture);
   const windowBuild = makeWindow({
     width: 1.25,
     height: 1.8,
@@ -571,6 +611,7 @@ export function buildHazelCottage(context = {}) {
   let kettleTimer = 0;
   let kettleWhistle = 0;
   let windowNight = false;
+  let windowPulse = 0;
   let candleOn = true;
   let candleFlicker = 1;
   let time = 0;
@@ -604,11 +645,7 @@ export function buildHazelCottage(context = {}) {
       cat.trigger();
     } else if (id === 'window') {
       windowNight = !windowNight;
-      if (!glassMaterial.userData.live) {
-        glassMaterial.map = windowNight ? windowTexture('night') : windowTexture('day');
-      }
-      glassMaterial.emissiveIntensity = windowNight ? 0.6 : glassMaterial.userData.live ? 0.08 : 0.34;
-      glassMaterial.needsUpdate = true;
+      windowPulse = 1;
       lights.windowLight.color.set(windowNight ? '#a9c5ff' : '#ffd7a0');
     } else if (id === 'candle') {
       candleOn = !candleOn;
@@ -650,6 +687,8 @@ export function buildHazelCottage(context = {}) {
         child.rotation.x = Math.sin(elapsed * 0.7 + index) * 0.02;
       }
     });
+    windowPulse = Math.max(0, windowPulse - dt * 0.55);
+    lights.windowLight.intensity = 0.8 + windowPulse * 1.4 + Math.sin(elapsed * 1.3) * 0.05;
     mainLightFlicker(elapsed);
   }
 
