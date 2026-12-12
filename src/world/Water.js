@@ -4,8 +4,8 @@ import { POND, STREAM, STREAM_POINTS, WATERFALL_TOP, WATERFALL_DIR, CREST_OUT, C
 import { terrainHeight } from './heightfield.js';
 import { createWaterMaterial, createWaterfallMaterial, addSnowShader } from '../utils/shaders.js';
 import { glowTexture, softDotTexture } from '../utils/textures.js';
-import { stoneTexture, koiTexture } from '../utils/brushTextures.js';
-import { mulberry32, damp, clamp, smoothstep, TAU } from '../utils/math.js';
+import { stoneTexture, koiTexture, paintedGroundTexture } from '../utils/brushTextures.js';
+import { mulberry32, damp, clamp, smoothstep, createNoise2D, fbm, TAU } from '../utils/math.js';
 
 function createPondGeometry(radius, rings = 22, segments = 88) {
   const positions = [];
@@ -154,11 +154,13 @@ export class Water {
     this.foamMats = [];
     this.foamNight = new THREE.Color('#a3bec4');
     this.buildPond();
+    this.buildPondBed();
     this.buildStream();
     this.buildOutlet();
     this.buildStreamStones();
     this.buildWaterfall();
     this.buildShoreDetails();
+    this.buildPondBorder();
     this.buildKoi();
     this.buildMist();
   }
@@ -725,32 +727,264 @@ export class Water {
       this.group.add(tipMesh);
     }
 
-    // A few mossy boulders at the waterline.
-    const rockMat = new THREE.MeshStandardMaterial({ color: '#7b7462', roughness: 1, flatShading: true });
-    const mossMat = new THREE.MeshStandardMaterial({ color: '#719354', roughness: 1 });
-    // Winter moss dulls to a cold grey-green and takes a thin cap of snow.
-    this.mossSnow = addSnowShader(mossMat, 0, {
-      mode: 'pine',
-      snowColor: '#dfeaf2',
-      strength: 0.5,
+    // A few mossy boulders at the waterline used to be scattered here at
+    // random. They are now authored as a continuous painted border in
+    // buildPondBorder(), which keeps the dock mouth and the stream outlet open.
+  }
+
+  buildPondBed() {
+    const noiseA = createNoise2D(7711);
+    const noiseB = createNoise2D(9931);
+    const rings = this.lowPower ? 10 : 18;
+    const segments = this.lowPower ? 48 : 96;
+    const radius = POND.radius;
+    const positions = [];
+    const colors = [];
+    const uvs = [];
+    const mud = new THREE.Color('#5b4a34');
+    const silt = new THREE.Color('#927a56');
+    const moss = new THREE.Color('#78964a');
+    const algae = new THREE.Color('#8d9b57');
+    const peat = new THREE.Color('#3e3527');
+    const tmp = new THREE.Color();
+
+    const addVertex = (x, z) => {
+      const y = terrainHeight(x, z) + 0.006;
+      positions.push(x, y, z);
+      const dx = x - POND.x;
+      const dz = z - POND.z;
+      const rr = Math.hypot(dx, dz);
+      const patch = fbm(noiseA, dx * 1.5 + 1.7, dz * 1.5 - 2.2, 3) * 0.5 + 0.5;
+      const fine = noiseB(dx * 6.2, dz * 6.2) * 0.5 + 0.5;
+      const broad = fbm(noiseB, dx * 0.8 + 5, dz * 0.8 + 3, 2) * 0.5 + 0.5;
+      tmp.copy(mud).lerp(silt, smoothstep(0.35, 0.85, fine) * 0.55);
+      tmp.lerp(peat, (1 - patch) * 0.5);
+      // Moss gathers on the shallow shelf and in broad sunlit cushions, while
+      // the middle stays dark, wet peat.
+      const mossField = fbm(noiseA, dx * 2.1 - 3, dz * 2.1 + 7, 2) * 0.5 + 0.5;
+      const mossMix = smoothstep(0.46, 0.64, mossField * 0.75 + broad * 0.25)
+        * (0.3 + 0.7 * smoothstep(0.9, 1.95, rr));
+      tmp.lerp(moss, mossMix * 0.95);
+      tmp.lerp(silt, smoothstep(1.76, 2.05, rr) * smoothstep(0.25, 0.7, fine) * 0.5);
+      tmp.lerp(algae, smoothstep(1.6, 2.05, rr) * smoothstep(0.45, 0.86, fine) * 0.28);
+      const depth = clamp(POND.waterY - y, 0, 0.6);
+      tmp.multiplyScalar(0.9 + depth * 0.12);
+      tmp.r = clamp(tmp.r + (fine - 0.5) * 0.08, 0, 1);
+      tmp.g = clamp(tmp.g + (fine - 0.5) * 0.07, 0, 1);
+      tmp.b = clamp(tmp.b + (fine - 0.5) * 0.04, 0, 1);
+      colors.push(tmp.r, tmp.g, tmp.b);
+      uvs.push(dx / (radius * 2) + 0.5, dz / (radius * 2) + 0.5);
+    };
+
+    addVertex(POND.x, POND.z);
+    for (let ri = 1; ri <= rings; ri++) {
+      const rr = (ri / rings) * radius;
+      for (let s = 0; s < segments; s++) {
+        const a = (s / segments) * TAU;
+        addVertex(POND.x + Math.cos(a) * rr, POND.z + Math.sin(a) * rr);
+      }
+    }
+
+    const indices = [];
+    const start = (ri) => 1 + (ri - 1) * segments;
+    for (let s = 0; s < segments; s++) {
+      const n = (s + 1) % segments;
+      indices.push(0, start(1) + s, start(1) + n);
+    }
+    for (let ri = 1; ri < rings; ri++) {
+      const inner = start(ri);
+      const outer = start(ri + 1);
+      for (let s = 0; s < segments; s++) {
+        const n = (s + 1) % segments;
+        indices.push(inner + s, outer + s, inner + n);
+        indices.push(inner + n, outer + s, outer + n);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const detail = paintedGroundTexture().clone();
+    detail.repeat.set(4.4, 4.4);
+    detail.needsUpdate = true;
+    const material = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      map: detail,
+      bumpMap: detail,
+      bumpScale: 0.03,
+      roughness: 0.98,
+      metalness: 0,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
-    for (let i = 0; i < 7; i++) {
+    const bed = new THREE.Mesh(geo, material);
+    bed.name = 'pond-bed';
+    bed.receiveShadow = true;
+    this.group.add(bed);
+    this.pondBed = bed;
+
+    // Water-worn pebbles and low moss cushions on the shelf. Both sit just
+    // under the surface, so the muddy floor reads as a living pond bottom.
+    const pebbleMat = new THREE.MeshStandardMaterial({
+      map: stoneTexture('#6f6858'),
+      bumpMap: stoneTexture('#6f6858'),
+      bumpScale: 0.02,
+      color: '#9b937f',
+      roughness: 1,
+      flatShading: true,
+    });
+    const pebbleCount = this.lowPower ? 16 : 28;
+    const pebbles = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), pebbleMat, pebbleCount);
+    const matrix = new THREE.Matrix4();
+    const quaternion = new THREE.Quaternion();
+    const position = new THREE.Vector3();
+    const scale = new THREE.Vector3();
+    for (let i = 0; i < pebbleCount; i++) {
       const a = this.random() * TAU;
-      const r = POND.radius + 0.1 + this.random() * 0.8;
+      const r = 0.35 + this.random() * 1.35;
+      const size = 0.032 + this.random() * 0.045;
       const x = POND.x + Math.cos(a) * r;
       const z = POND.z + Math.sin(a) * r;
-      const s = 0.16 + this.random() * 0.3;
-      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), rockMat);
-      rock.position.set(x, Math.max(terrainHeight(x, z), POND.waterY - 0.15) + s * 0.2, z);
-      rock.rotation.set(this.random(), this.random() * TAU, this.random());
-      rock.castShadow = true;
-      rock.receiveShadow = true;
-      this.group.add(rock);
-      const moss = new THREE.Mesh(new THREE.SphereGeometry(s * 0.9, 7, 4, 0, TAU, 0, Math.PI * 0.4), mossMat);
-      moss.scale.y = 0.4;
-      moss.position.copy(rock.position).add(new THREE.Vector3(0, s * 0.45, 0));
-      this.group.add(moss);
+      position.set(x, terrainHeight(x, z) + size * 0.5, z);
+      quaternion.setFromEuler(new THREE.Euler(this.random() * 0.5, this.random() * TAU, this.random() * 0.5));
+      scale.set(size * (0.9 + this.random() * 0.4), size * 0.62, size);
+      matrix.compose(position, quaternion, scale);
+      pebbles.setMatrixAt(i, matrix);
     }
+    pebbles.receiveShadow = true;
+    this.group.add(pebbles);
+    this.pondPebbles = pebbles;
+
+    const mossPalette = ['#789a4d', '#86a45a', '#6a8b45', '#91a45e'];
+    const mossMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, flatShading: true });
+    const mossCount = this.lowPower ? 16 : 30;
+    const clumps = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), mossMat, mossCount);
+    const mossColor = new THREE.Color();
+    for (let i = 0; i < mossCount; i++) {
+      const a = this.random() * TAU;
+      const r = 0.55 + this.random() * 1.35;
+      const size = 0.09 + this.random() * 0.16;
+      const x = POND.x + Math.cos(a) * r;
+      const z = POND.z + Math.sin(a) * r;
+      position.set(x, terrainHeight(x, z) + size * 0.1, z);
+      quaternion.setFromEuler(new THREE.Euler(0, this.random() * TAU, 0));
+      scale.set(size, size * 0.24, size * (0.7 + this.random() * 0.45));
+      matrix.compose(position, quaternion, scale);
+      clumps.setMatrixAt(i, matrix);
+      mossColor.set(mossPalette[Math.floor(this.random() * mossPalette.length)]);
+      clumps.setColorAt(i, mossColor);
+    }
+    clumps.receiveShadow = true;
+    this.group.add(clumps);
+    this.pondMoss = clumps;
+  }
+
+  buildPondBorder() {
+    const random = mulberry32(6187);
+    const dockAngle = Math.atan2(-0.2, -2.09);
+    const outletAngle = Math.atan2(
+      STREAM_POINTS[4].z - POND.z,
+      STREAM_POINTS[4].x - POND.x
+    );
+    const bushAngle = Math.atan2(2.56 - POND.z, 6.47 - POND.x);
+    const angleGap = (a, b) => {
+      const d = Math.abs(a - b) % TAU;
+      return Math.min(d, TAU - d);
+    };
+
+    const stones = [];
+    const wetStone = new THREE.Color('#6a6557');
+    const lightStone = new THREE.Color('#d9d1bd');
+    const darkStone = new THREE.Color('#8f8878');
+    const mossStone = new THREE.Color('#7f9465');
+    const tmp = new THREE.Color();
+
+    const addStone = (angle, radius, size, seed) => {
+      const x = POND.x + Math.cos(angle) * radius;
+      const z = POND.z + Math.sin(angle) * radius;
+      const baseY = Math.max(terrainHeight(x, z), POND.waterY - 0.17);
+      const y = baseY + size * 0.3;
+      const geo = new THREE.IcosahedronGeometry(1, 1);
+      const pos = geo.attributes.position;
+      const v = new THREE.Vector3();
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i);
+        const bump =
+          Math.sin(v.x * 3.9 + seed * 1.7) * Math.cos(v.z * 3.1 - seed * 0.9) * 0.13 +
+          Math.sin((v.x + v.y + v.z) * 5.3 + seed) * 0.06;
+        v.multiplyScalar(1 + bump);
+        pos.setXYZ(i, v.x, v.y, v.z);
+      }
+      geo.scale(size * (1.06 + random() * 0.28), size * (0.58 + random() * 0.2), size * (0.88 + random() * 0.28));
+      geo.rotateY(random() * TAU);
+      geo.rotateZ((random() - 0.5) * 0.16);
+      geo.rotateX((random() - 0.5) * 0.12);
+      geo.translate(x, y, z);
+      geo.computeVertexNormals();
+
+      const normal = geo.attributes.normal;
+      const world = geo.attributes.position;
+      const colors = [];
+      for (let i = 0; i < world.count; i++) {
+        const wx = world.getX(i);
+        const wy = world.getY(i);
+        const wz = world.getZ(i);
+        const up = normal.getY(i);
+        const grain = Math.sin(wx * 7.1 + seed * 2.3) * Math.cos(wz * 6.7 - seed * 1.1) * 0.5 + 0.5;
+        tmp.copy(darkStone).lerp(lightStone, 0.35 + grain * 0.6);
+        const mossy = smoothstep(0.24, 0.82, up) * (0.3 + grain * 0.7);
+        if (mossy > 0.16) tmp.lerp(mossStone, Math.min(0.8, mossy));
+        if (wy < POND.waterY + 0.035) tmp.lerp(wetStone, 0.42);
+        colors.push(tmp.r, tmp.g, tmp.b);
+      }
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      stones.push(geo);
+    };
+
+    const borderCount = this.lowPower ? 18 : 30;
+    for (let i = 0; i < borderCount; i++) {
+      const angle = (i / borderCount) * TAU + (random() - 0.5) * 0.07;
+      if (angleGap(angle, dockAngle) < 0.46) continue;
+      if (angleGap(angle, outletAngle) < 0.4) continue;
+      if (angleGap(angle, bushAngle) < 0.2) continue;
+      const radius = POND.radius + 0.04 + random() * 0.36;
+      const size = 0.125 + random() * 0.18 + (random() > 0.84 ? 0.09 : 0);
+      addStone(angle, radius, size, random() * 40);
+    }
+
+    const boulderAngles = [0.86, 1.6, 2.38, 4.02, 5.12];
+    for (const angle of boulderAngles) {
+      if (angleGap(angle, dockAngle) < 0.5) continue;
+      if (angleGap(angle, outletAngle) < 0.45) continue;
+      addStone(angle + (random() - 0.5) * 0.12, POND.radius + 0.16 + random() * 0.24, 0.3 + random() * 0.16, random() * 40);
+    }
+
+    const merged = mergeGeometries(stones, false);
+    stones.forEach((geo) => geo.dispose());
+    const tex = stoneTexture('#8b8474');
+    const material = new THREE.MeshStandardMaterial({
+      map: tex,
+      bumpMap: tex,
+      bumpScale: 0.035,
+      vertexColors: true,
+      color: '#ffffff',
+      roughness: 1,
+      metalness: 0,
+      flatShading: true,
+    });
+    // Winter lays a thin cap along the stones' upward faces.
+    this.shoreSnow = addSnowShader(material, 0, { strength: 0.86 });
+    const mesh = new THREE.Mesh(merged, material);
+    mesh.name = 'pond-border';
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.group.add(mesh);
+    this.pondBorder = mesh;
   }
 
   buildKoi() {
@@ -1012,14 +1246,18 @@ export class Water {
       u.uFreeze.value = ice;
       u.uWater.value.setHSL(0.49, 0.4 - night * 0.12 - ice * 0.2, 0.48 - night * 0.18 + ice * 0.14);
       u.uDeep.value.setHSL(0.54, 0.5 - night * 0.18 - ice * 0.22, 0.26 - night * 0.1 + ice * 0.2);
-      u.uOpacity.value = 0.79 + ice * 0.18;
+      u.uOpacity.value = 0.52 + ice * 0.46;
     }
     if (this.streamMaterial) {
       const u = this.streamMaterial.uniforms;
+      // Snow fills the channel and the outflow stops. Fading it out before
+      // hiding the mesh avoids an icy ribbon lingering across the white banks.
+      const streamFade = 1 - smoothstep(0.26, 0.46, freeze);
       u.uTime.value = time;
       u.uRain.value = rain * openWater;
       u.uFreeze.value = ice;
-      u.uOpacity.value = 0.84 + ice * 0.14;
+      u.uOpacity.value = (0.84 + ice * 0.14) * streamFade;
+      if (this.stream) this.stream.visible = streamFade > 0.02;
       u.uSky.value.copy(skyColor);
       u.uWater.value.setHSL(0.49, 0.4 - night * 0.12 - ice * 0.2, 0.48 - night * 0.18 + ice * 0.14);
       u.uDeep.value.setHSL(0.54, 0.5 - night * 0.18 - ice * 0.22, 0.26 - night * 0.1 + ice * 0.2);
@@ -1043,10 +1281,14 @@ export class Water {
     // Lily pads and lotus flowers sink beneath the ice; reeds stay standing
     // but bleach from green to dry straw.
     const winter = smoothstep(0.12, 0.78, freeze);
-    if (this.mossSnow) this.mossSnow.value = clamp(snow, 0, 1);
+    if (this.shoreSnow) this.shoreSnow.value = clamp(snow, 0, 1);
     if (this.lilyMeshes) {
       for (const lily of this.lilyMeshes) lily.visible = openWater > 0.3;
     }
+    // The bed's moss cushions and pebbles sit close to the surface, so hide
+    // them once the ice takes over instead of letting them poke through it.
+    if (this.pondMoss) this.pondMoss.visible = openWater > 0.28;
+    if (this.pondPebbles) this.pondPebbles.visible = openWater > 0.18;
     if (this.reedMesh && this.reedBaseColors) {
       const attr = this.reedMesh.geometry.attributes.color;
       const arr = attr.array;

@@ -526,7 +526,10 @@ export class Wildlife {
     } = state;
     this.time = time;
     const visibleSky = clamp(1 - rain * 0.75 - snow * 0.5, 0, 1);
-    this.birdGroup.visible = daylight > 0.18;
+    // Swifts shelter the moment the weather turns. Gating on both rain and
+    // snow keeps them out of every wet or white sky, not just the dark ones.
+    const drySky = rain < 0.05 && snow < 0.05;
+    this.birdGroup.visible = daylight > 0.18 && drySky;
     for (const entry of this.birds) {
       entry.bird.update(time + entry.lane * 0.12);
     }

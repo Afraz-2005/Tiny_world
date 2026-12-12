@@ -66,6 +66,37 @@ function makeSnowLumpGeometry(seed) {
   return geo;
 }
 
+const SNOW_UP = new THREE.Vector3(0, 1, 0);
+const SNOW_AXIS_Z = new THREE.Vector3(0, 0, 1);
+
+// Exact roof surface under a drift. Snow is laid on this analytic surface and
+// tilted to its normal, so a lump can never hover over a slope or an eave.
+function roofSurfacePoint(spec, x, z) {
+  if (spec.kind === 'gable') {
+    const half = Math.max(0.05, spec.halfWidth);
+    const px = clamp(x, -half, half);
+    const slope = spec.height / half;
+    const y = spec.baseY + spec.height * (1 - Math.abs(px) / half);
+    const inv = 1 / Math.hypot(slope, 1);
+    const side = px < -1e-5 ? -1 : 1;
+    return { x: px, y, z, nx: side * slope * inv, ny: inv, nz: 0 };
+  }
+  const radius = Math.max(0.05, spec.radius);
+  const r = Math.min(Math.hypot(x, z), radius);
+  const a = Math.atan2(z, x);
+  const slope = spec.height / radius;
+  const inv = 1 / Math.hypot(slope, 1);
+  const y = spec.baseY + spec.height * (1 - r / radius);
+  return {
+    x: Math.cos(a) * r,
+    y,
+    z: Math.sin(a) * r,
+    nx: Math.cos(a) * slope * inv,
+    ny: inv,
+    nz: Math.sin(a) * slope * inv,
+  };
+}
+
 function roundedRectShape(w, h, r) {
   const x = -w / 2;
   const y = -h / 2;
@@ -344,56 +375,166 @@ export class Village {
     this.snowLumpGeos = [makeSnowLumpGeometry(3), makeSnowLumpGeometry(11)];
   }
 
-  addRoofSnow(group, lumps) {
+  addRoofSnow(group, spec, lumps) {
     const snowGroup = new THREE.Group();
     const parts = [];
-    lumps.forEach((lump, index) => {
-      const geo = this.snowLumpGeos[index % this.snowLumpGeos.length];
-      const mesh = new THREE.Mesh(geo, this.snowMat);
-      mesh.position.set(lump.x, lump.y, lump.z);
-      const baseScale = new THREE.Vector3(lump.sx, lump.sy, lump.sz);
+    const snowGeoCount = this.snowLumpGeos.length;
+
+    // A drift is seated with its flattened base pressed a few millimetres into
+    // the roof. The lift is re-applied every frame as the drift grows, so even
+    // the first flake touches the shingles instead of hanging in the air.
+    const addPart = (x, z, sx, sy, sz, { spin = 0, tilt = 0, droop = null } = {}) => {
+      const surface = roofSurfacePoint(spec, x, z);
+      const normal = new THREE.Vector3(surface.nx, surface.ny, surface.nz);
+      const mesh = new THREE.Mesh(this.snowLumpGeos[parts.length % snowGeoCount], this.snowMat);
+      const quaternion = new THREE.Quaternion().setFromUnitVectors(SNOW_UP, normal);
+      if (spin) quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(SNOW_UP, spin));
+      mesh.quaternion.copy(quaternion);
+      if (tilt) {
+        // World-space tilt lets an eave lip curl down the fascia instead of
+        // following the roof normal out into empty air.
+        mesh.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(SNOW_AXIS_Z, tilt));
+      }
+      const baseScale = new THREE.Vector3(sx, sy, sz);
       mesh.scale.copy(baseScale);
-      if (lump.rz) mesh.rotation.z = lump.rz;
-      if (lump.ry) mesh.rotation.y = lump.ry;
+      const anchor = new THREE.Vector3(surface.x, surface.y, surface.z);
+      const lift = sy * 0.17;
+      const droopVec = droop ? new THREE.Vector3(droop[0], droop[1], droop[2]) : null;
+      mesh.position.copy(anchor).addScaledVector(normal, lift);
+      if (droopVec) mesh.position.add(droopVec);
       mesh.castShadow = false;
       mesh.receiveShadow = true;
       snowGroup.add(mesh);
-      parts.push({ mesh, baseScale: baseScale.clone(), baseY: lump.y, phase: index * 1.7 });
+      parts.push({
+        mesh,
+        baseScale,
+        anchor,
+        normal,
+        lift,
+        droop: droopVec,
+        phase: parts.length * 1.7,
+      });
+    };
 
-      // Snow creeps downhill and spills over the edge. Lobes are only added
-      // where a lump sits off the ridge, so the direction of gravity is
-      // unambiguous: radially away from the roof's high point.
-      const out = Math.hypot(lump.x, lump.z);
-      if (out > 0.16) {
-        const ux = lump.x / out;
-        const uz = lump.z / out;
-        for (let k = 0; k < 2; k++) {
-          const lobe = new THREE.Mesh(geo, this.snowMat);
-          const droop = 0.5 + k * 0.34;
-          lobe.position.set(
-            lump.x + ux * lump.sx * droop,
-            lump.y - lump.sy * (0.18 + k * 0.22),
-            lump.z + uz * lump.sz * droop
+    const addDrip = (edgeX, edgeZ, sx, sy, sz, tilt, dirX, dirZ) => {
+      const surface = roofSurfacePoint(spec, edgeX, edgeZ);
+      const normal = new THREE.Vector3(surface.nx, surface.ny, surface.nz);
+      const mesh = new THREE.Mesh(this.snowLumpGeos[parts.length % snowGeoCount], this.snowMat);
+      const quaternion = new THREE.Quaternion().setFromUnitVectors(SNOW_UP, normal);
+      quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(SNOW_AXIS_Z, tilt));
+      mesh.quaternion.copy(quaternion);
+      const baseScale = new THREE.Vector3(sx, sy, sz);
+      mesh.scale.copy(baseScale);
+      const anchor = new THREE.Vector3(surface.x, surface.y, surface.z);
+      const lift = sy * 0.1;
+      // The lip's inner half is buried in the roof; the outer half curls down
+      // over the fascia, which is what makes the edge read as thick snow.
+      const droopVec = new THREE.Vector3(dirX * sx * 0.24, -sy * 0.46, dirZ * sz * 0.3);
+      mesh.position.copy(anchor).addScaledVector(normal, lift).add(droopVec);
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      snowGroup.add(mesh);
+      parts.push({
+        mesh,
+        baseScale,
+        anchor,
+        normal,
+        lift,
+        droop: droopVec,
+        phase: parts.length * 1.7,
+      });
+    };
+
+    lumps.forEach((lump, index) => {
+      const spin = index * 0.73 + 0.2;
+      const gable = spec.kind === 'gable';
+
+      // A rounded drift cannot lie flat across a ridge, so split ridge and
+      // apex drifts into conforming pieces that overlap at the crest.
+      if (gable && Math.abs(lump.x) < lump.sx * 0.74) {
+        const offset = Math.max(0.07, lump.sx * 0.4);
+        addPart(lump.x - offset, lump.z - 0.018, lump.sx * 0.64, lump.sy, lump.sz, { spin });
+        addPart(lump.x + offset, lump.z + 0.022, lump.sx * 0.66, lump.sy * 0.98, lump.sz, { spin: spin + 1.2 });
+        return;
+      }
+      if (!gable) {
+        const radial = Math.hypot(lump.x, lump.z);
+        if (radial < Math.max(lump.sx, lump.sz) * 0.8) {
+          for (let k = 0; k < 4; k++) {
+            const angle = spin + (k / 4) * TAU;
+            const radius = Math.max(0.05, Math.min(lump.sx, lump.sz) * 0.46);
+            addPart(
+              Math.cos(angle) * radius,
+              Math.sin(angle) * radius,
+              lump.sx * 0.66,
+              lump.sy,
+              lump.sz * 0.66,
+              { spin: angle + 0.6 }
+            );
+          }
+          return;
+        }
+      }
+
+      addPart(lump.x, lump.z, lump.sx, lump.sy, lump.sz, { spin });
+
+      if (gable) {
+        const half = spec.halfWidth;
+        const side = lump.x < 0 ? -1 : 1;
+        const edgeDist = half - Math.abs(lump.x);
+        if (Math.abs(lump.x) > half * 0.45 && edgeDist < lump.sx * 1.45) {
+          // One shoulder drift carries the snow down the last stretch of roof.
+          const spillX = side * Math.min(half * 0.93, Math.abs(lump.x) + lump.sx * 0.58);
+          if (Math.abs(spillX) > Math.abs(lump.x) + 0.03) {
+            addPart(spillX, lump.z + lump.sz * 0.16, lump.sx * 0.55, lump.sy * 0.9, lump.sz * 0.62, {
+              spin: spin + 0.8,
+            });
+          }
+          const lipSx = lump.sx * 0.5;
+          const lipSy = lump.sy * 0.92;
+          const lipSz = lump.sz * 0.62;
+          addDrip(
+            side * half * 0.995,
+            lump.z + lump.sz * 0.04,
+            lipSx,
+            lipSy,
+            lipSz,
+            -side * 0.55,
+            side,
+            0
           );
-          const lobeScale = new THREE.Vector3(
-            lump.sx * (0.54 - k * 0.14),
-            lump.sy * (0.72 - k * 0.16),
-            lump.sz * (0.54 - k * 0.14)
+        }
+      } else {
+        const radius = spec.radius;
+        const angle = Math.atan2(lump.z, lump.x);
+        const radial = Math.hypot(lump.x, lump.z);
+        const edgeDist = radius - radial;
+        if (radial > radius * 0.42 && edgeDist < Math.max(lump.sx, lump.sz) * 1.5) {
+          const spillR = Math.min(radius * 0.93, radial + Math.max(lump.sx, lump.sz) * 0.55);
+          if (spillR > radial + 0.03) {
+            addPart(
+              Math.cos(angle) * spillR,
+              Math.sin(angle) * spillR,
+              lump.sx * 0.55,
+              lump.sy * 0.9,
+              lump.sz * 0.55,
+              { spin: spin + 0.9 }
+            );
+          }
+          addDrip(
+            Math.cos(angle) * radius * 0.995,
+            Math.sin(angle) * radius * 0.995,
+            lump.sx * 0.5,
+            lump.sy * 0.9,
+            lump.sz * 0.5,
+            0,
+            Math.cos(angle),
+            Math.sin(angle)
           );
-          lobe.scale.copy(lobeScale);
-          lobe.rotation.y = Math.atan2(uz, ux) * -0.5;
-          lobe.castShadow = false;
-          lobe.receiveShadow = true;
-          snowGroup.add(lobe);
-          parts.push({
-            mesh: lobe,
-            baseScale: lobeScale.clone(),
-            baseY: lobe.position.y,
-            phase: index * 1.7 + k + 0.4,
-          });
         }
       }
     });
+
     snowGroup.userData.parts = parts;
     snowGroup.visible = false;
     group.add(snowGroup);
@@ -880,14 +1021,22 @@ export class Village {
     ridge.rotation.x = Math.PI / 2;
     ridge.position.set(0, 0.18 + H + rh + 0.02, 0);
     group.add(ridge);
-    this.addRoofSnow(group, [
-      { x: 0, y: 1.87, z: -0.55, sx: 0.33, sy: 0.085, sz: 0.22 },
-      { x: 0, y: 1.885, z: 0.02, sx: 0.4, sy: 0.095, sz: 0.27 },
-      { x: 0, y: 1.86, z: 0.58, sx: 0.3, sy: 0.075, sz: 0.2 },
-      { x: -0.31, y: 1.665, z: 0.18, sx: 0.24, sy: 0.06, sz: 0.2, rz: 0.42 },
-      { x: 0.31, y: 1.665, z: -0.34, sx: 0.24, sy: 0.06, sz: 0.2, rz: -0.42 },
-      { x: -0.64, y: 1.465, z: 0.5, sx: 0.22, sy: 0.065, sz: 0.17, rz: 0.55 },
-      { x: 0.64, y: 1.465, z: -0.2, sx: 0.22, sy: 0.065, sz: 0.17, rz: -0.55 },
+    this.addRoofSnow(group, {
+      kind: 'gable',
+      baseY: 0.18 + H,
+      height: rh,
+      halfWidth: rw / 2,
+      depth: rd,
+    }, [
+      { x: 0, z: -0.55, sx: 0.33, sy: 0.085, sz: 0.22 },
+      { x: 0, z: 0.02, sx: 0.4, sy: 0.095, sz: 0.27 },
+      { x: 0, z: 0.58, sx: 0.3, sy: 0.075, sz: 0.2 },
+      { x: -0.31, z: 0.18, sx: 0.24, sy: 0.06, sz: 0.2 },
+      { x: 0.31, z: -0.34, sx: 0.24, sy: 0.06, sz: 0.2 },
+      { x: -0.68, z: 0.5, sx: 0.23, sy: 0.072, sz: 0.18 },
+      { x: 0.68, z: -0.2, sx: 0.23, sy: 0.072, sz: 0.18 },
+      { x: -0.66, z: -0.52, sx: 0.2, sy: 0.062, sz: 0.16 },
+      { x: 0.67, z: 0.58, sx: 0.2, sy: 0.062, sz: 0.16 },
     ]);
 
     // A little round attic window in the gable.
@@ -976,12 +1125,20 @@ export class Village {
     const finial = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 6), this.brassMat);
     finial.position.y = 1.7;
     group.add(finial);
-    this.addRoofSnow(group, [
-      { x: 0, y: 2.08, z: 0, sx: 0.28, sy: 0.18, sz: 0.28 },
-      { x: 0.52, y: 1.72, z: 0.18, sx: 0.22, sy: 0.14, sz: 0.2 },
-      { x: -0.45, y: 1.78, z: -0.1, sx: 0.24, sy: 0.15, sz: 0.22 },
-      { x: 0.08, y: 1.72, z: -0.55, sx: 0.2, sy: 0.13, sz: 0.18 },
-      { x: 0.05, y: 1.63, z: 0.64, sx: 0.17, sy: 0.1, sz: 0.15 },
+    this.addRoofSnow(group, {
+      kind: 'cone',
+      baseY: 1.19,
+      height: 0.98,
+      radius: 1.08,
+    }, [
+      { x: 0, z: 0, sx: 0.28, sy: 0.18, sz: 0.28 },
+      { x: 0.52, z: 0.18, sx: 0.22, sy: 0.14, sz: 0.2 },
+      { x: -0.45, z: -0.1, sx: 0.24, sy: 0.15, sz: 0.22 },
+      { x: 0.08, z: -0.55, sx: 0.2, sy: 0.13, sz: 0.18 },
+      { x: -0.68, z: 0.42, sx: 0.18, sy: 0.07, sz: 0.16 },
+      { x: 0.35, z: 0.75, sx: 0.17, sy: 0.066, sz: 0.15 },
+      { x: -0.28, z: -0.8, sx: 0.17, sy: 0.066, sz: 0.15 },
+      { x: 0.78, z: -0.25, sx: 0.16, sy: 0.062, sz: 0.14 },
     ]);
 
     // Round door and windows.
@@ -1067,11 +1224,20 @@ export class Village {
     roofRim.rotation.x = Math.PI / 2;
     roofRim.position.y = 2.12;
     group.add(roofRim);
-    this.addRoofSnow(group, [
-      { x: 0, y: 2.79, z: 0, sx: 0.22, sy: 0.15, sz: 0.22 },
-      { x: 0.34, y: 2.48, z: 0.16, sx: 0.17, sy: 0.11, sz: 0.16 },
-      { x: -0.35, y: 2.46, z: -0.14, sx: 0.16, sy: 0.1, sz: 0.15 },
-      { x: 0.05, y: 2.39, z: -0.5, sx: 0.14, sy: 0.08, sz: 0.13 },
+    this.addRoofSnow(group, {
+      kind: 'cone',
+      baseY: 2.1,
+      height: 0.8,
+      radius: 0.78,
+    }, [
+      { x: 0, z: 0, sx: 0.22, sy: 0.15, sz: 0.22 },
+      { x: 0.34, z: 0.16, sx: 0.17, sy: 0.11, sz: 0.16 },
+      { x: -0.35, z: -0.14, sx: 0.16, sy: 0.1, sz: 0.15 },
+      { x: 0.05, z: -0.5, sx: 0.14, sy: 0.08, sz: 0.13 },
+      { x: -0.58, z: 0.22, sx: 0.13, sy: 0.055, sz: 0.12 },
+      { x: 0.22, z: 0.6, sx: 0.12, sy: 0.052, sz: 0.11 },
+      { x: 0.45, z: -0.48, sx: 0.12, sy: 0.05, sz: 0.11 },
+      { x: -0.3, z: -0.55, sx: 0.11, sy: 0.05, sz: 0.1 },
     ]);
 
     // Weather vane.
@@ -1751,8 +1917,8 @@ export class Village {
       cap.visible = snowGrow > 0.02;
       if (!cap.visible) continue;
       // Grow each drift from its own bed instead of scaling the whole cap
-      // toward the house centre. The extra millimetre of sink at the start
-      // reads as the snow settling under its own weight.
+      // toward the house centre. The anchor is the analytic roof surface, so
+      // the base stays in contact with the shingles at every size.
       for (const part of cap.userData.parts || []) {
         const s = 0.32 + snowGrow * 0.68;
         part.mesh.scale.set(
@@ -1760,7 +1926,8 @@ export class Village {
           part.baseScale.y * s,
           part.baseScale.z * s
         );
-        part.mesh.position.y = part.baseY - (1 - snowGrow) * 0.026;
+        part.mesh.position.copy(part.anchor).addScaledVector(part.normal, part.lift * s);
+        if (part.droop) part.mesh.position.addScaledVector(part.droop, s);
       }
     }
 

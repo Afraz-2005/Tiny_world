@@ -809,10 +809,10 @@ export class Vegetation {
     this.treeAgents.push({ group, phase: 1.2, strength: 0.5, baseScale: 1, planted: false });
   }
 
-  makeBush(seed) {
+  makeBush(seed, density = 1) {
     const random = mulberry32(seed);
     const parts = [];
-    const count = this.lowPower ? 70 : 115;
+    const count = Math.round((this.lowPower ? 70 : 115) * density);
     const color = new THREE.Color();
     const pos = new THREE.Vector3();
     const normal = new THREE.Vector3();
@@ -870,6 +870,22 @@ export class Vegetation {
       mesh.receiveShadow = true;
       mesh.customDepthMaterial = this.leafDepthMaterial;
       this.root.add(mesh);
+    }
+
+    // The boulder on the east bank has been replaced by a fuller, brush-built
+    // bush. Its extra leaf cards overlap the neighbouring shrub, so the bank
+    // reads as one dense thicket rather than a pair of separate bushes.
+    const bankX = 6.47;
+    const bankZ = 2.56;
+    if (this.terrain.isPlantable(bankX, bankZ, 'flower')) {
+      const bankBush = new THREE.Mesh(this.makeBush(913, 1.5), this.leafMaterial);
+      bankBush.position.set(bankX, terrainHeight(bankX, bankZ), bankZ);
+      bankBush.rotation.y = 2.35;
+      bankBush.scale.setScalar(1.3);
+      bankBush.castShadow = true;
+      bankBush.receiveShadow = true;
+      bankBush.customDepthMaterial = this.leafDepthMaterial;
+      this.root.add(bankBush);
     }
   }
 
