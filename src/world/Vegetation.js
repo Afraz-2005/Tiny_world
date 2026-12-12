@@ -6,6 +6,7 @@ import {
   PATHS,
   POND,
   GROVE,
+  WATERFALL_TOP,
   TAU_CONST,
   closestStreamPoint,
   pondDistance,
@@ -1035,9 +1036,10 @@ export class Vegetation {
   }
 
   buildRimGrass() {
-    // A fringe of grass spilling over the lip of the island. It breaks the
-    // hard seam between the green meadow and the brown rock and gives the
-    // underside something to grow out of.
+    // A fringe of grass along the lip of the island. Every blade is rooted in
+    // the meadow inside the terrain mesh; nothing is allowed to hover out over
+    // the rock face. The waterfall notch is left bare so the spillway stone and
+    // water own that stretch of the rim.
     const random = mulberry32(ISLAND.seed + 4471);
     const geo = makeGrassClumpGeometry();
     const count = this.lowPower ? 120 : 230;
@@ -1047,32 +1049,34 @@ export class Vegetation {
     const normalVec = new THREE.Vector3();
     const normalQuat = new THREE.Quaternion();
     const yawQuat = new THREE.Quaternion();
+    let placed = 0;
     for (let i = 0; i < count; i++) {
       const a = (i / count) * TAU_CONST + (random() - 0.5) * 0.05;
-      const overhang = i % 4 === 0;
-      const r = ISLAND.radius * (overhang ? 1.002 + random() * 0.012 : 0.977 + random() * 0.016);
+      const r = ISLAND.radius * (0.966 + random() * 0.024);
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
+      if (Math.hypot(x - WATERFALL_TOP.x, z - WATERFALL_TOP.z) < 1.3) continue;
       const normal = this.terrain.getNormalAt(
-        Math.cos(a) * (ISLAND.radius - 0.04),
-        Math.sin(a) * (ISLAND.radius - 0.04)
+        Math.cos(a) * (ISLAND.radius - 0.12),
+        Math.sin(a) * (ISLAND.radius - 0.12)
       );
       normalVec.set(normal.x, Math.max(0.3, normal.y), normal.z).normalize();
       normalQuat.setFromUnitVectors(UP, normalVec);
       yawQuat.setFromAxisAngle(UP, random() * TAU_CONST);
       dummy.quaternion.copy(normalQuat).multiply(yawQuat);
-      dummy.position.set(x, terrainHeight(x, z) - (overhang ? 0.1 : 0.02), z);
-      const s = (overhang ? 0.52 : 0.66) + random() * 0.45;
+      dummy.position.set(x, terrainHeight(x, z) - 0.03, z);
+      const s = 0.6 + random() * 0.42;
       dummy.scale.set(s, s * (0.72 + random() * 0.4), s);
       dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
+      mesh.setMatrixAt(placed++, dummy.matrix);
       color.setHSL(
         0.235 + random() * 0.05,
         0.34 + random() * 0.2,
         0.27 + random() * 0.12
       );
-      mesh.setColorAt(i, color);
+      mesh.setColorAt(placed - 1, color);
     }
+    mesh.count = placed;
     mesh.receiveShadow = true;
     mesh.castShadow = false;
     mesh.instanceMatrix.needsUpdate = true;
@@ -1095,15 +1099,17 @@ export class Vegetation {
       const color = new THREE.Color();
       for (let i = 0; i < count; i++) {
         const a = random() * TAU_CONST;
-        const r = Math.sqrt(random()) * spot.radius * 0.86;
+        const r = Math.sqrt(random()) * spot.radius * 0.9;
         const dome = Math.sqrt(Math.max(0, 1 - (r / spot.radius) ** 2));
+        const s = spot.size * (0.23 + random() * 0.16);
+        // Drop each blade slightly below the moss dome so its root is buried,
+        // never floating above the cap.
         dummy.position.set(
           Math.cos(a) * r,
-          spot.baseY + spot.domeHeight * dome + 0.025,
+          spot.baseY + spot.domeHeight * dome - Math.max(0.012, s * 0.12),
           Math.sin(a) * r
         );
         dummy.rotation.set(0, random() * TAU_CONST, 0);
-        const s = spot.size * (0.23 + random() * 0.16);
         dummy.scale.set(s, s * (0.8 + random() * 0.35), s);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);

@@ -547,11 +547,15 @@ export class Island {
     moss.castShadow = true;
     moss.receiveShadow = true;
     group.add(moss);
+    // Match the moss cap's ellipsoid exactly: the cap is a half-sphere of
+    // radius 0.86 * scale squashed to 0.44, sitting at y = 0.44 * scale.
+    // Grass is then seated a touch below that surface so every blade springs
+    // out of the moss instead of hovering over it.
     this.floatingGrassSpots.push({
       parent: group,
-      radius: scale * 0.9,
-      baseY: scale * 0.48,
-      domeHeight: scale * 0.36,
+      radius: scale * 0.89,
+      baseY: scale * 0.44,
+      domeHeight: scale * 0.3784,
       size: scale * 1.7,
     });
 
@@ -658,9 +662,9 @@ export class Island {
     group.add(moss);
     this.floatingGrassSpots.push({
       parent: group,
-      radius: scale * 0.66,
-      baseY: scale * 0.14,
-      domeHeight: scale * 0.25,
+      radius: scale * 0.65,
+      baseY: scale * 0.1,
+      domeHeight: scale * 0.248,
       size: scale * 1.2,
     });
 

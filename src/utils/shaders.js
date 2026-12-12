@@ -312,7 +312,7 @@ export function createWaterfallMaterial({
         float threads = smoothstep(0.32, 0.9, bands * 0.7 + bands2 * 0.45);
         float foam = smoothstep(0.6, 0.95, bands2 * 0.62 + bands * 0.5);
         float edge = smoothstep(0.0, 0.065, vUv.x) * smoothstep(1.0, 0.935, vUv.x);
-        float fade = smoothstep(0.0, 0.018, vUv.y) * smoothstep(1.0, 0.68, vUv.y);
+        float fade = smoothstep(0.0, 0.018, vUv.y) * smoothstep(1.0, 0.78, vUv.y);
         float centre = 1.0 - abs(vUv.x - 0.5) * 2.0;
         // The first hand-span of the fall keeps the colour of the stream so
         // the lip reads as one body of water, then aeration whitens it.
@@ -322,8 +322,8 @@ export function createWaterfallMaterial({
         vec3 foamColor = mix(vec3(0.95, 0.995, 0.995), vec3(0.46, 0.62, 0.69), uNight);
         col = mix(col, foamColor, foam * (0.3 + centre * 0.22) + head * 0.08);
         col *= 0.8 + centre * 0.24 + head * 0.06;
-        col = mix(col, col * vec3(0.52, 0.68, 0.8), uNight);
-        float alpha = edge * fade * (0.5 + threads * 0.32 + foam * 0.3 + centre * 0.1) * uOpacity;
+        col = mix(col, col * vec3(0.4, 0.56, 0.72), uNight);
+        float alpha = edge * fade * (0.62 + threads * 0.3 + foam * 0.24 + centre * 0.08) * uOpacity;
         gl_FragColor = vec4(col, alpha);
       }
     `,
