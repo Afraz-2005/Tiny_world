@@ -10,6 +10,7 @@ import {
   OLD_OAK,
   closestStreamPoint,
   pondDistance,
+  streamWidth,
 } from './Layout.js';
 import { terrainHeight, terrainNormal, shorelineFactor } from './heightfield.js';
 import { createNoise2D, fbm, clamp, smoothstep, lerp } from '../utils/math.js';
@@ -164,12 +165,22 @@ export class Terrain {
 
       // Wet sand and mud at the water's edge.
       const shore = shorelineFactor(x, z);
-      tmp.lerp(sand, shore * 0.55);
+      tmp.lerp(sand, shore * 0.38);
       const pd = pondDistance(x, z);
       const stream = closestStreamPoint(x, z);
       const depth = Math.max(POND.waterY - y, 0) * (pd < POND.radius + 0.4 ? 1 : 0.35);
-      if (depth > 0.01 || (stream.dist < STREAM.width && POND.waterY - y > 0)) {
+      if (depth > 0.01) {
         tmp.lerp(mud, clamp(depth * 2.4, 0, 0.75));
+      }
+      // A dark, wet ribbon of earth follows the river: soaked at the waterline,
+      // drying to a pebbly bank before the grass takes over again.
+      const half = streamWidth(stream.t) * 0.5;
+      if (stream.dist < half + 0.52) {
+        const wet = 1 - smoothstep(half - 0.05, half + 0.4, stream.dist);
+        const dryness = smoothstep(half, half + 0.32, stream.dist);
+        tmp2.copy(mud).lerp(sand, dryness * 0.22);
+        tmp2.lerp(rockDark, smoothstep(0.58, 0.86, n2) * 0.14);
+        tmp.lerp(tmp2, wet * 0.92);
       }
 
       // A darker earth lip at the rim.

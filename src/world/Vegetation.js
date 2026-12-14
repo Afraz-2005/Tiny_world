@@ -6,10 +6,13 @@ import {
   PATHS,
   POND,
   GROVE,
+  STREAM,
+  STREAM_POINTS,
   WATERFALL_TOP,
   TAU_CONST,
   closestStreamPoint,
   pondDistance,
+  streamWidth,
 } from './Layout.js';
 import { terrainHeight } from './heightfield.js';
 import { mulberry32, clamp, smoothstep, easeOutElastic, easeOutCubic, lerp, TAU } from '../utils/math.js';
@@ -152,6 +155,7 @@ export class Vegetation {
     this.buildMushrooms();
     this.buildFallenLog();
     this.buildGrass();
+    this.buildBankGrass();
     this.buildRimGrass();
     this.buildAddedGrass();
     this.buildWildflowers();
@@ -989,7 +993,8 @@ export class Vegetation {
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
       if (pondDistance(x, z) < POND.radius + 0.02) continue;
-      if (closestStreamPoint(x, z).dist < 0.82) continue;
+      const stream = closestStreamPoint(x, z);
+      if (stream.dist < streamWidth(stream.t) * 0.5 + 0.04) continue;
       let nearPath = false;
       for (const path of [PATHS.main, PATHS.tower]) {
         for (let p = 0; p < path.length - 1 && !nearPath; p++) {
@@ -1035,6 +1040,66 @@ export class Vegetation {
     this.grassMesh = mesh;
   }
 
+  buildBankGrass() {
+    // A thick fringe of grass hugging both riverbanks. This is what makes the
+    // channel feel carved into the meadow: the blades lean over the water and
+    // hide the join instead of leaving a bare shelf or a row of stones.
+    const random = mulberry32(ISLAND.seed + 5311);
+    const geo = makeGrassClumpGeometry();
+    const count = this.lowPower ? 380 : 820;
+    const mesh = new THREE.InstancedMesh(geo, this.grassMaterial, count);
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    const normalVec = new THREE.Vector3();
+    const normalQuat = new THREE.Quaternion();
+    const yawQuat = new THREE.Quaternion();
+    let planted = 0;
+    let attempts = 0;
+    while (planted < count && attempts < count * 8) {
+      attempts++;
+      const t = 0.015 + random() * 0.955;
+      const raw = t * (STREAM_POINTS.length - 1);
+      const i = Math.min(Math.floor(raw), STREAM_POINTS.length - 2);
+      const f = raw - i;
+      const a = STREAM_POINTS[i];
+      const b = STREAM_POINTS[i + 1];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const px = a.x + dx * f;
+      const pz = a.z + dz * f;
+      const side = random() < 0.5 ? -1 : 1;
+      const half = streamWidth(t) * 0.5;
+      const off = half + 0.02 + Math.pow(random(), 0.65) * 0.38;
+      const x = px + (-dz / len) * side * off;
+      const z = pz + (dx / len) * side * off;
+      if (pondDistance(x, z) < POND.radius + 0.04) continue;
+      if (Math.hypot(x - WATERFALL_TOP.x, z - WATERFALL_TOP.z) < 0.52) continue;
+      const normal = this.terrain.getNormalAt(x, z);
+      if (normal.y < 0.55) continue;
+      normalVec.set(normal.x, normal.y, normal.z).normalize();
+      normalQuat.setFromUnitVectors(UP, normalVec);
+      yawQuat.setFromAxisAngle(UP, random() * TAU_CONST);
+      dummy.quaternion.copy(normalQuat).multiply(yawQuat);
+      dummy.position.set(x, terrainHeight(x, z) - 0.02, z);
+      const lush = 0.82 + random() * 0.55;
+      dummy.scale.set(lush, lush * (0.85 + random() * 0.45), lush);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(planted, dummy.matrix);
+      color.setHSL(0.245 + random() * 0.05, 0.42 + random() * 0.18, 0.3 + random() * 0.14);
+      mesh.setColorAt(planted, color);
+      planted++;
+    }
+    mesh.count = planted;
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    this.root.add(mesh);
+    this.bankGrassMesh = mesh;
+  }
+
   buildRimGrass() {
     // A fringe of grass along the lip of the island. Every blade is rooted in
     // the meadow inside the terrain mesh; nothing is allowed to hover out over
@@ -1055,7 +1120,7 @@ export class Vegetation {
       const r = ISLAND.radius * (0.966 + random() * 0.024);
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
-      if (Math.hypot(x - WATERFALL_TOP.x, z - WATERFALL_TOP.z) < 1.3) continue;
+      if (Math.hypot(x - WATERFALL_TOP.x, z - WATERFALL_TOP.z) < 1.7) continue;
       const normal = this.terrain.getNormalAt(
         Math.cos(a) * (ISLAND.radius - 0.12),
         Math.sin(a) * (ISLAND.radius - 0.12)
@@ -1337,7 +1402,9 @@ export class Vegetation {
         const x = Math.cos(a) * r;
         const z = Math.sin(a) * r;
         if (pondDistance(x, z) < POND.radius + 0.15) continue;
-        if (closestStreamPoint(x, z).dist < 1.0) continue;
+        if (closestStreamPoint(x, z).dist < STREAM.shore + 0.32) continue;
+        // Keep the brink clear: no tall stems leaning over the spillway.
+        if (Math.hypot(x - WATERFALL_TOP.x, z - WATERFALL_TOP.z) < 1.8) continue;
         const slope = this.terrain.getNormalAt(x, z).y;
         if (slope < 0.7) continue;
         if (random() > 0.55 && Math.hypot(x - -2.3, z - 1.7) > 4.2 && Math.hypot(x - -4.2, z - 3.6) > 3.2) continue;

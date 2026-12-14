@@ -255,10 +255,20 @@ export function createWaterMaterial({
   });
 }
 
+let emptyFoamTex = null;
+function emptyFoamPixel() {
+  if (!emptyFoamTex) {
+    emptyFoamTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat);
+    emptyFoamTex.needsUpdate = true;
+  }
+  return emptyFoamTex;
+}
+
 export function createWaterfallMaterial({
   color = new THREE.Color('#d9f4f4'),
   deep = new THREE.Color('#7ac8cf'),
   top = new THREE.Color('#8fd6d8'),
+  foamMap = null,
 } = {}) {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -270,6 +280,7 @@ export function createWaterfallMaterial({
       uSpeed: { value: 1 },
       uSeed: { value: Math.random() * 10 },
       uNight: { value: 0 },
+      uFoamMap: { value: foamMap || emptyFoamPixel() },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -292,6 +303,7 @@ export function createWaterfallMaterial({
       uniform float uNight;
       varying vec2 vUv;
       varying vec3 vWorldPos;
+      uniform sampler2D uFoamMap;
 
       float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
       float noise(vec2 p) {
@@ -304,26 +316,57 @@ export function createWaterfallMaterial({
 
       void main() {
         float t = uTime * uSpeed;
-        // Stretched along the fall: the sheet is made of long, fast threads,
-        // with finer droplets riding on top of them.
-        float flow = vUv.y * 8.5 - t * 3.4 + uSeed;
-        float bands = noise(vec2(vUv.x * 10.0, flow));
-        float bands2 = noise(vec2(vUv.x * 31.0 - 2.0, flow * 2.5 + 4.0));
-        float threads = smoothstep(0.32, 0.9, bands * 0.7 + bands2 * 0.45);
-        float foam = smoothstep(0.6, 0.95, bands2 * 0.62 + bands * 0.5);
-        float edge = smoothstep(0.0, 0.065, vUv.x) * smoothstep(1.0, 0.935, vUv.x);
-        float fade = smoothstep(0.0, 0.018, vUv.y) * smoothstep(1.0, 0.78, vUv.y);
+        // Two scrolling samples of the hand-painted foam sheet. The warp makes
+        // them slide and bunch like real whitewater, and the different speeds
+        // keep the pattern from looking like a single moving wallpaper.
+        float warp = noise(vec2(vUv.x * 3.0 + uSeed * 0.2, vUv.y * 2.2 - t * 0.8));
+        vec2 uvA = vec2(vUv.x * 1.05 + warp * 0.035, vUv.y * 2.6 - t * 1.35 + uSeed * 0.07);
+        vec2 uvB = vec2(vUv.x * 1.65 - warp * 0.05 + 0.37, vUv.y * 3.4 - t * 1.95 + 0.61);
+        float fA = texture2D(uFoamMap, uvA).a;
+        float fB = texture2D(uFoamMap, uvB).a;
+        float grain = noise(vec2(vUv.x * 34.0, vUv.y * 46.0 - t * 5.5));
+        float foam = clamp(fA * 0.85 + fB * 0.6, 0.0, 1.0) * (0.8 + grain * 0.32);
+
+        float body = noise(vec2(vUv.x * 5.0 + warp * 0.8, vUv.y * 7.0 - t * 2.1));
+        // Wave the silhouette: the sheet's edges slosh in and out instead of
+        // running down two straight rails.
+        float edgeWobble = (noise(vec2(vUv.y * 7.5 - t * 1.6, vUv.x * 2.0 + 3.0)) - 0.5) * 0.08;
+        float ux = vUv.x + edgeWobble;
+        float edge = smoothstep(0.0, 0.05, ux) * smoothstep(1.0, 0.95, ux);
         float centre = 1.0 - abs(vUv.x - 0.5) * 2.0;
-        // The first hand-span of the fall keeps the colour of the stream so
-        // the lip reads as one body of water, then aeration whitens it.
-        float head = 1.0 - smoothstep(0.02, 0.2, vUv.y);
-        vec3 col = mix(uDeep, uColor, 0.28 + threads * 0.5 + centre * 0.1);
-        col = mix(col, uTop, head * 0.5 + centre * 0.04);
-        vec3 foamColor = mix(vec3(0.95, 0.995, 0.995), vec3(0.46, 0.62, 0.69), uNight);
-        col = mix(col, foamColor, foam * (0.3 + centre * 0.22) + head * 0.08);
-        col *= 0.8 + centre * 0.24 + head * 0.06;
-        col = mix(col, col * vec3(0.4, 0.56, 0.72), uNight);
-        float alpha = edge * fade * (0.62 + threads * 0.3 + foam * 0.24 + centre * 0.08) * uOpacity;
+        float head = 1.0 - smoothstep(0.015, 0.16, vUv.y);
+        // The surface ends in tattered threads instead of a cut hem.
+        float bottomNoise = (fB - 0.5) * 0.14 + (body - 0.5) * 0.1;
+        float fade = smoothstep(1.0, 0.6, vUv.y + bottomNoise);
+
+        vec3 col = mix(uDeep, uColor, 0.5 + body * 0.4);
+        col = mix(col, uTop, head * 0.4 + centre * 0.06);
+        // Deep shadow channels between the foam lobes give the sheet depth.
+        col = mix(col, uDeep * 0.8, smoothstep(0.5, 0.18, fA) * 0.3);
+        vec3 foamColor = mix(vec3(0.97, 0.998, 0.99), vec3(0.54, 0.69, 0.73), uNight);
+        col = mix(col, foamColor, smoothstep(0.1, 0.72, foam) * 0.82);
+        // A short, broken collar where the river curls over the lip, full of
+        // texture so it never reads as a shelf. The first rows are almost pure
+        // foam, matching the aerated crest they grow out of.
+        float collar = (1.0 - smoothstep(0.0, 0.03, vUv.y)) * (0.35 + grain * 0.65);
+        col = mix(col, foamColor, collar * 0.55);
+        float lipWhite = 1.0 - smoothstep(0.0, 0.05, vUv.y + (grain - 0.5) * 0.02);
+        col = mix(col, foamColor, lipWhite * 0.78);
+        // Rounded shading: the centre catches the light, the edges fall into a
+        // cool shadow, which gives the water body.
+        col *= 0.8 + centre * 0.26 + head * 0.03;
+        col = mix(col, col * vec3(0.36, 0.46, 0.6), uNight);
+        float alpha = edge * fade * mix(0.9, 1.0, foam) * uOpacity;
+        // The last third tears into individual threads and separate strands.
+        float threadsOut = smoothstep(0.58, 0.98, vUv.y);
+        alpha *= mix(1.0, 0.3 + 0.7 * smoothstep(0.28, 0.7, fA + fB * 0.4), threadsOut);
+        float strands = noise(vec2(vUv.x * 7.5 + warp * 0.5, vUv.y * 1.4 - t * 0.6));
+        float strandMask = smoothstep(0.22, 0.55, strands);
+        alpha *= mix(1.0, 0.25 + strandMask * 0.85, smoothstep(0.4, 0.82, vUv.y));
+        // Right at the foot the sheet is mostly holes: only the thickest foam
+        // columns survive, which is what makes the tattered hem read.
+        float tear = smoothstep(0.7, 0.9, vUv.y);
+        alpha *= mix(1.0, smoothstep(0.2, 0.5, fA + fB * 0.35), tear);
         gl_FragColor = vec4(col, alpha);
       }
     `,

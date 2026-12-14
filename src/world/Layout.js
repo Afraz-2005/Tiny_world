@@ -19,8 +19,11 @@ export const POND = {
 };
 
 export const STREAM = {
-  width: 0.86,
-  banks: 1.65,
+  // A proper little river: the water surface spans ~1.5 units, bordered by a
+  // muddy, pebbly bank before the meadow grass starts.
+  width: 1.44,
+  shore: 1.08,
+  banks: 1.72,
   startY: POND.waterY - 0.012,
   endY: 0.43,
 };
@@ -112,14 +115,16 @@ export const PATHS = {
   ],
 };
 
-// A smooth curve running from inside the pond to the waterfall lip. The first
-// control sits below the lake surface so the outflow is visibly fed by the
-// water, and the last control lands exactly where the fall lets go.
+// A smooth curve running from the pond's outlet to the waterfall lip. The
+// river starts at the bank, not on top of the lake, and the last control lands
+// exactly where the fall lets go.
 const streamControls = [
-  { x: POND.x + 0.35, z: POND.z + 0.24 },
-  { x: 5.5, z: 3.35 },
+  { x: POND.x + 0.837 * 2.0, z: POND.z + 0.55 * 2.0 },
   { x: 6.05, z: 3.78 },
-  { x: 6.8, z: 4.5 },
+  // The final controls sit directly upstream of the brink along WATERFALL_DIR,
+  // so the river rolls over the sill in exactly the direction the sheet falls.
+  { x: WATERFALL_TOP.x - WATERFALL_DIR.x * 1.35, z: WATERFALL_TOP.z - WATERFALL_DIR.z * 1.35 },
+  { x: WATERFALL_TOP.x - WATERFALL_DIR.x * 0.75, z: WATERFALL_TOP.z - WATERFALL_DIR.z * 0.75 },
   { x: WATERFALL_TOP.x, z: WATERFALL_TOP.z },
 ];
 
@@ -156,6 +161,17 @@ export function streamHeight(t) {
   return STREAM.startY + (STREAM.endY - STREAM.startY) * smoothstep(0, 1, t);
 }
 
+// Width of the water surface at a point along the stream. The mouth flares
+// where it leaves the pond and the channel necks a little at the brink, so
+// every system (bed carve, banks, stones, water mesh) uses the same number.
+export function streamWidth(t) {
+  const clamped = clamp(t, 0, 1);
+  // The outlet narrows a touch as it leaves the pond, then settles to its
+  // full width. No flared apron spilling over the lake.
+  const mouth = 0.9 + 0.1 * smoothstep(0, 0.1, clamped);
+  return STREAM.width * mouth * (0.95 + 0.05 * Math.sin(clamped * Math.PI * 2) + 0.035 * Math.sin(clamped * 29 + 1.2));
+}
+
 export function closestStreamPoint(x, z) {
   let best = { dist: Infinity, t: 0, x: 0, z: 0 };
   for (let i = 0; i < STREAM_POINTS.length - 1; i++) {
@@ -180,7 +196,8 @@ export function pondDistance(x, z) {
 }
 
 export function isWater(x, z) {
-  return pondDistance(x, z) < POND.radius + 0.08 || closestStreamPoint(x, z).dist < STREAM.width * 0.62;
+  const stream = closestStreamPoint(x, z);
+  return pondDistance(x, z) < POND.radius + 0.08 || stream.dist < streamWidth(stream.t) * 0.55;
 }
 
 export function isVillageLawn(x, z, margin = 0) {

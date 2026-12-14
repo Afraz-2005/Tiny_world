@@ -355,6 +355,86 @@ export function stoneTexture(base = '#8b8372') {
   return tex;
 }
 
+// Boulders are not built from neat courses of masonry: they are rounded lumps
+// of layered rock. Broad, tapered brush strokes follow the stone's grain and
+// low daubs of lichen break up the surface, so the pond border reads as
+// hand-painted scree rather than low-poly geometry.
+export function paintedRockTexture(base = '#8d8674') {
+  const key = `rock-${base}`;
+  if (cache.has(key)) return cache.get(key);
+  const size = 512;
+  const canvas = makeCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  const rand = rng(9241);
+  const tint = new THREE.Color(base);
+  ctx.fillStyle = `#${tint.clone().offsetHSL(0, 0, -0.08).getHexString()}`;
+  ctx.fillRect(0, 0, size, size);
+
+  const strokeColor = (light, sat = 0.03) =>
+    `#${tint.clone().offsetHSL((rand() - 0.5) * 0.02, (rand() - 0.5) * sat, light).getHexString()}`;
+
+  // Deep bedding planes first: long, soft strokes that follow the strata.
+  for (let i = 0; i < 70; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 90 + rand() * 190;
+    const w = 14 + rand() * 30;
+    const angle = -0.55 + (rand() - 0.5) * 0.5;
+    taperedStroke(ctx, x, y, len, w, angle, strokeColor(-0.13 - rand() * 0.06, 0.02), 0.35);
+  }
+
+  // Mid-tone facets: the loaded body of the brush.
+  for (let i = 0; i < 420; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 34 + rand() * 96;
+    const w = 8 + rand() * 22;
+    const angle = -0.5 + (rand() - 0.5) * 1.2;
+    taperedStroke(ctx, x, y, len, w, angle, strokeColor((rand() - 0.45) * 0.16), 0.34 + rand() * 0.26);
+  }
+
+  // Dry light ridges where the stone catches the sun.
+  for (let i = 0; i < 210; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 20 + rand() * 70;
+    const w = 3 + rand() * 8;
+    const angle = -0.55 + (rand() - 0.5) * 0.9;
+    taperedStroke(ctx, x, y, len, w, angle, strokeColor(0.09 + rand() * 0.11), 0.24 + rand() * 0.2);
+  }
+
+  // Hairline cracks and pores.
+  for (let i = 0; i < 240; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    ctx.strokeStyle = `rgba(48, 44, 36, ${0.06 + rand() * 0.1})`;
+    ctx.lineWidth = 0.6 + rand() * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (rand() - 0.5) * 26, y + (rand() - 0.5) * 10);
+    ctx.stroke();
+  }
+
+  // Lichen and grit.
+  const lichen = `#${new THREE.Color('#93a06c').getHexString()}`;
+  for (let i = 0; i < 520; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 0.8 + rand() * 4.2;
+    ctx.globalAlpha = 0.08 + rand() * 0.18;
+    ctx.fillStyle = rand() > 0.63 ? lichen : rand() > 0.5 ? '#ded6c0' : '#3a362c';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  const tex = textureFrom(canvas, { repeat: true });
+  tex.repeat.set(1.25, 1.25);
+  cache.set(key, tex);
+  return tex;
+}
+
 export function needleBrushTexture() {
   if (cache.has('needleBrush')) return cache.get('needleBrush');
   const size = 256;
@@ -869,6 +949,127 @@ export function foamTexture() {
 
   const tex = textureFrom(canvas, { repeat: true });
   cache.set('foam', tex);
+  return tex;
+}
+
+// The falling sheet needs its own brushwork: long, soft whitewater threads
+// that run down the fall, with fat foam lobes where the current piles up. The
+// pattern is drawn with wrapped copies so it can scroll seamlessly.
+export function waterfallFoamTexture() {
+  if (cache.has('fall-foam')) return cache.get('fall-foam');
+  const size = 512;
+  const canvas = makeCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  const rand = rng(5317);
+  ctx.clearRect(0, 0, size, size);
+
+  const drawWrapped = (fn) => {
+    for (const dy of [-size, 0, size]) {
+      ctx.save();
+      ctx.translate(0, dy);
+      fn();
+      ctx.restore();
+    }
+  };
+
+  // Broad whitewater lobes: the slow, heavy parts of the cascade.
+  for (let i = 0; i < 80; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 30 + rand() * 92;
+    drawWrapped(() => {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `rgba(255,255,255,${0.12 + rand() * 0.2})`);
+      g.addColorStop(0.6, `rgba(255,255,255,${0.04 + rand() * 0.1})`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    });
+  }
+
+  // Long threads of falling water, slightly wavy. Wide enough to read as
+  // sheets of foam rather than a bead curtain.
+  for (let i = 0; i < 330; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 50 + rand() * 190;
+    const w = 4 + rand() * 22;
+    const angle = (rand() - 0.5) * 0.3;
+    const alpha = 0.06 + rand() * 0.26;
+    const light = rand() > 0.2 ? '255, 255, 252' : '198, 232, 233';
+    drawWrapped(() => taperedStroke(ctx, x, y, len, w, angle, `rgba(${light},1)`, alpha));
+  }
+
+  // A few crisp churn curls and pearls.
+  for (let i = 0; i < 90; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 1.4 + rand() * 5.2;
+    drawWrapped(() => {
+      ctx.fillStyle = `rgba(255,255,255,${0.2 + rand() * 0.4})`;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  const tex = textureFrom(canvas, { repeat: true });
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  cache.set('fall-foam', tex);
+  return tex;
+}
+
+// A soft bank of spray for the foot of the waterfall: overlapping white
+// billows masked into a round puff, so the mist has a painted edge instead of
+// reading as a ring of glowing dots.
+export function mistPuffTexture() {
+  if (cache.has('mist-puff')) return cache.get('mist-puff');
+  const size = 256;
+  const canvas = makeCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  const rand = rng(4271);
+  ctx.clearRect(0, 0, size, size);
+
+  for (let i = 0; i < 30; i++) {
+    const a = rand() * Math.PI * 2;
+    const rr = Math.pow(rand(), 0.6) * size * 0.24;
+    const x = size * 0.5 + Math.cos(a) * rr;
+    const y = size * 0.5 + Math.sin(a) * rr * 0.86;
+    const r = size * (0.1 + rand() * 0.2);
+    const alpha = 0.06 + rand() * 0.13;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(255,255,255,${alpha})`);
+    g.addColorStop(0.55, `rgba(250,255,253,${alpha * 0.6})`);
+    g.addColorStop(1, 'rgba(250,255,253,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+
+  // A few curved brush strokes keep the puff in the same hand-painted language
+  // as the foam and grass.
+  for (let i = 0; i < 14; i++) {
+    const x = size * (0.2 + rand() * 0.6);
+    const y = size * (0.2 + rand() * 0.6);
+    const r = size * (0.06 + rand() * 0.12);
+    ctx.strokeStyle = `rgba(255,255,255,${0.05 + rand() * 0.08})`;
+    ctx.lineWidth = 3 + rand() * 9;
+    ctx.beginPath();
+    ctx.arc(x, y, r, rand() * Math.PI, rand() * Math.PI + 1.6);
+    ctx.stroke();
+  }
+
+  // Mask the whole thing into a soft circle so billboards never show corners.
+  const mask = ctx.createRadialGradient(size / 2, size / 2, size * 0.18, size / 2, size / 2, size * 0.5);
+  mask.addColorStop(0, 'rgba(255,255,255,1)');
+  mask.addColorStop(0.72, 'rgba(255,255,255,0.75)');
+  mask.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.fillStyle = mask;
+  ctx.fillRect(0, 0, size, size);
+  ctx.globalCompositeOperation = 'source-over';
+
+  const tex = textureFrom(canvas);
+  cache.set('mist-puff', tex);
   return tex;
 }
 

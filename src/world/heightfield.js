@@ -15,6 +15,7 @@ import {
   closestStreamPoint,
   pondDistance,
   streamHeight,
+  streamWidth,
 } from './Layout.js';
 
 const noiseA = createNoise2D(ISLAND.seed);
@@ -64,16 +65,40 @@ export function terrainHeight(x, z) {
     h = lerp(h, bowl, carve * 0.97);
   }
 
-  // Carve the little river to the cliff edge.
+  // Carve the little river to the cliff edge. The cross-section is a real
+  // channel: a shallow bed, a lip that meets the water at the bank, then a
+  // muddy shelf that lifts the meadow above the waterline.
   const stream = closestStreamPoint(x, z);
   if (stream.dist < STREAM.banks) {
     const waterY = streamHeight(stream.t);
-    const bed = waterY - 0.24;
-    const bankBlend = 1 - smoothstep(STREAM.width * 0.5, STREAM.banks, stream.dist);
-    h = lerp(h, bed + 0.015, bankBlend * 0.98);
-    if (stream.dist < STREAM.width * 0.6) {
-      h = Math.min(h, bed);
+    // Follow the actual water width: the mouth flares as it leaves the pond
+    // and the channel necks in at the brink, so the banks travel with it.
+    const half = streamWidth(stream.t) * 0.5;
+    const wobble = (noiseC(stream.t * 6.7 + 11.3, 2.4) - 0.5) * 0.05;
+    const waterEdge = half + wobble;
+    const lipEnd = waterEdge + 0.06;
+    const shoreEdge = Math.min(STREAM.banks - 0.3, waterEdge + 0.34);
+    const bed = waterY - 0.19;
+    const grain = (fbm(noiseC, x * 4.3 + 2.1, z * 4.3 - 5.7, 2) - 0.5) * 0.022;
+    let target;
+    if (stream.dist <= waterEdge) {
+      // Bowl of the bed rising to the waterline at the bank.
+      const k = smoothstep(0, waterEdge, stream.dist);
+      target = bed + (waterY - 0.006 - bed) * k;
+    } else if (stream.dist <= lipEnd) {
+      // A short, steep earth lip so the water meets ground, not a shelf.
+      const k = smoothstep(waterEdge, lipEnd, stream.dist);
+      target = waterY - 0.006 + 0.078 * k;
+    } else if (stream.dist <= shoreEdge) {
+      // Wet, muddy bank just above the water.
+      const k = smoothstep(lipEnd, shoreEdge, stream.dist);
+      target = waterY + 0.072 + 0.048 * k + grain;
+    } else {
+      // Blend the bank back into the meadow.
+      const k = smoothstep(shoreEdge, STREAM.banks, stream.dist);
+      target = lerp(waterY + 0.12 + grain, h, k);
     }
+    h = target;
   }
 
   // Keep a crisp, slightly irregular shoreline.
@@ -122,13 +147,5 @@ export function lakeDepthAt(x, z) {
 // Used by the shoreline colour pass.
 export function shorelineFactor(x, z) {
   const pd = pondDistance(x, z);
-  const s = closestStreamPoint(x, z);
-  return clamp(
-    Math.max(
-      1 - smoothstep(POND.radius - 0.35, POND.radius + 0.75, pd),
-      1 - smoothstep(STREAM.width * 0.5, STREAM.banks, s.dist)
-    ),
-    0,
-    1
-  );
+  return clamp(1 - smoothstep(POND.radius - 0.35, POND.radius + 0.75, pd), 0, 1);
 }
