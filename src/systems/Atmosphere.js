@@ -463,6 +463,17 @@ export class Atmosphere {
     this.auto = on;
   }
 
+  // Adaptive-quality hook: rebuild the sun's shadow map at a cheaper size.
+  setShadowQuality(size) {
+    if (!this.sun) return;
+    this.sun.shadow.mapSize.set(size, size);
+    this.sun.shadow.radius = 1;
+    if (this.sun.shadow.map) {
+      this.sun.shadow.map.dispose();
+      this.sun.shadow.map = null;
+    }
+  }
+
   setWeather(mode) {
     if (!WEATHER_TARGETS[mode]) return;
     this.mode = mode;

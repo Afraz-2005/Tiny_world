@@ -340,18 +340,21 @@ export function createWaterfallMaterial({
         float fade = smoothstep(1.0, 0.6, vUv.y + bottomNoise);
 
         vec3 col = mix(uDeep, uColor, 0.5 + body * 0.4);
-        col = mix(col, uTop, head * 0.4 + centre * 0.06);
-        // Deep shadow channels between the foam lobes give the sheet depth.
-        col = mix(col, uDeep * 0.8, smoothstep(0.5, 0.18, fA) * 0.3);
+        // Near the crest the sheet keeps the river's own colour; the pale top
+        // tone belongs to the aerated body a little further down.
+        col = mix(col, uTop, head * 0.1 + centre * 0.06);
+        // Deep shadow channels between the foam lobes give the sheet depth, but
+        // they ease in below the crest so the lip does not start on a rack of
+        // hard vertical stripes.
+        float bodyIn = smoothstep(0.01, 0.1, vUv.y);
+        col = mix(col, uDeep * 0.8, smoothstep(0.5, 0.18, fA) * 0.3 * bodyIn);
         vec3 foamColor = mix(vec3(0.97, 0.998, 0.99), vec3(0.54, 0.69, 0.73), uNight);
-        col = mix(col, foamColor, smoothstep(0.1, 0.72, foam) * 0.82);
-        // A short, broken collar where the river curls over the lip, full of
-        // texture so it never reads as a shelf. The first rows are almost pure
-        // foam, matching the aerated crest they grow out of.
-        float collar = (1.0 - smoothstep(0.0, 0.03, vUv.y)) * (0.35 + grain * 0.65);
-        col = mix(col, foamColor, collar * 0.55);
-        float lipWhite = 1.0 - smoothstep(0.0, 0.05, vUv.y + (grain - 0.5) * 0.02);
-        col = mix(col, foamColor, lipWhite * 0.78);
+        col = mix(col, foamColor, smoothstep(0.1, 0.72, foam) * 0.82 * mix(0.66, 1.0, bodyIn));
+        // The first hand-span is the river's brink, not a white collar: a soft
+        // aerated tint, broken up by the foam map, carries the eye over the
+        // edge with no drawn line.
+        float crest = 1.0 - smoothstep(0.0, 0.09, vUv.y);
+        col = mix(col, mix(uTop, foamColor, 0.55), crest * (0.14 + foam * 0.22));
         // Rounded shading: the centre catches the light, the edges fall into a
         // cool shadow, which gives the water body.
         col *= 0.8 + centre * 0.26 + head * 0.03;

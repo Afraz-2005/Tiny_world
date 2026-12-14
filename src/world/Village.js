@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { batchStaticGroup } from '../utils/batchStatic.js';
 import {
   HOUSES,
   PATHS,
@@ -207,6 +208,14 @@ export class Village {
     this.buildFencesAndGarden();
     this.buildProps();
     this.buildNightLights();
+    // Hundreds of tiny window frames, nails and fence slats share a handful of
+    // materials. Merging each static group into one draw call per material is
+    // the single biggest CPU win in the village and costs no visual fidelity.
+    // Houses are batched on their own so they can still be removed as a unit.
+    const houseGroups = new Set(this.houses.map((house) => house.group));
+    for (const child of this.group.children) {
+      if (child.isGroup && !houseGroups.has(child)) batchStaticGroup(child);
+    }
   }
 
   buildMaterials() {
@@ -536,6 +545,8 @@ export class Village {
     });
 
     snowGroup.userData.parts = parts;
+    // Snow drifts grow every frame, so their meshes must stay separate.
+    snowGroup.userData.noBatch = true;
     snowGroup.visible = false;
     group.add(snowGroup);
     this.snowCaps.push(snowGroup);
@@ -1246,6 +1257,7 @@ export class Village {
     group.add(vanePole);
     const arrow = new THREE.Group();
     arrow.position.y = 3.14;
+    arrow.userData.dynamic = true;
     const arrowBar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.02, 0.02), this.ironMat);
     arrow.add(arrowBar);
     const arrowTip = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.12, 4), this.ironMat);
@@ -1307,6 +1319,7 @@ export class Village {
     else result = this.buildTower(data);
     const group = result.group;
     this.group.add(group);
+    batchStaticGroup(group);
 
     // A soft gold ring that wakes up on hover.
     const haloMat = new THREE.MeshBasicMaterial({
@@ -1592,6 +1605,7 @@ export class Village {
 
     // Little rowboat bobbing alongside.
     const boat = new THREE.Group();
+    boat.userData.dynamic = true;
     boat.position.set(1.15, -0.2, 0.3);
     boat.rotation.y = 0.2;
     const hull = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.42, 4, 8), this.woodMat);
@@ -1702,6 +1716,7 @@ export class Village {
 
     const hub = new THREE.Group();
     hub.position.set(0, 2.05, 0.48);
+    hub.userData.dynamic = true;
     group.add(hub);
     const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.2, 6), this.ironMat);
     axle.rotation.x = Math.PI / 2;

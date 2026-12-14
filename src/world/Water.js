@@ -7,6 +7,10 @@ import { softDotTexture } from '../utils/textures.js';
 import { stoneTexture, koiTexture, paintedGroundTexture, paintedRockTexture, waterfallFoamTexture, mistPuffTexture } from '../utils/brushTextures.js';
 import { mulberry32, damp, clamp, smoothstep, createNoise2D, fbm, TAU } from '../utils/math.js';
 
+// The last row of the river and the first row of the fall share this gentle
+// wave, so the brink never reads as a ruled line across the sheet.
+const crestRuffle = (f) => Math.sin(f * 19.0 + 1.1) * 0.014 + Math.sin(f * 41.0 - 0.6) * 0.008;
+
 function createPondGeometry(radius, rings = 22, segments = 88) {
   const positions = [];
   const uvs = [];
@@ -98,7 +102,7 @@ function createStreamMaterial() {
         float streak = smoothstep(0.66, 0.94, thread) * 0.2;
         float edgeFoam = smoothstep(0.2, 0.02, min(vUv.x, 1.0 - vUv.x));
         float sparkle = smoothstep(0.9, 1.0, sin(vUv.y * 36.0 - uTime * 3.2 + n * 6.28)) * 0.16;
-        float lip = smoothstep(0.925, 1.0, vUv.y);
+        float lip = smoothstep(0.9, 1.0, vUv.y);
         float spill = smoothstep(0.97, 1.14, vUv.y);
         // The river begins at the pond bank, so only a short feather is needed
         // to tuck the first row under the lake.
@@ -113,7 +117,7 @@ function createStreamMaterial() {
         // The brink is where the river trips over itself: most of the rounded
         // lip is aerated whitewater, broken into patches, not a smooth chute.
         float spillBreak = smoothstep(0.3, 0.72, n * 0.62 + n2 * 0.5);
-        col = mix(col, foamCol, lip * (0.16 + stripe * 0.18) + spill * (0.42 + spillBreak * 0.34) + edgeFoam * 0.06);
+        col = mix(col, foamCol, lip * (0.3 + stripe * 0.3) + spill * (0.28 + spillBreak * 0.32) + edgeFoam * 0.06);
         col += uSun * stripe * 0.04 * (1.0 - uNight * 0.8);
 
         // Ice closes the channel: the current stops, the brushwork flattens
@@ -131,6 +135,9 @@ function createStreamMaterial() {
         spill *= 1.0 - ice;
 
         float alpha = (0.8 + stripe * 0.12 + edgeFoam * 0.12 + lip * 0.18 + spill * 0.1) * uOpacity;
+        // At the lip the river is solid whitewater: nothing behind it should
+        // show through and turn the brink into a glass shelf.
+        alpha = mix(alpha, 1.0, spill * 0.6);
         alpha *= mouth;
         alpha = mix(alpha, 0.98, ice);
         // Feather the banks to nothing so the water sinks into the soil rather
@@ -184,8 +191,7 @@ export class Water {
     const positions = [];
     const uvs = [];
     const indices = [];
-    const across = this.lowPower ? 3 : 5;
-    const lipRows = this.lowPower ? 5 : 8;
+    const across = this.lowPower ? 5 : 11;
     const last = STREAM_POINTS[STREAM_POINTS.length - 1];
     const before = STREAM_POINTS[STREAM_POINTS.length - 2];
     const lastDx = last.x - before.x;
@@ -193,17 +199,6 @@ export class Water {
     const lastLen = Math.hypot(lastDx, lastDz) || 1;
     const dirX = lastDx / lastLen;
     const dirZ = lastDz / lastLen;
-    const lipNx = -dirZ;
-    const lipNz = dirX;
-
-    const pushRow = (x, z, y, width, v) => {
-      for (let a = 0; a < across; a++) {
-        const offset = (a / (across - 1) - 0.5) * width;
-        const arch = a === 1 || a === across - 2 ? 0.006 : 0;
-        positions.push(x + lipNx * offset, y + arch, z + lipNz * offset);
-        uvs.push(a / (across - 1), v);
-      }
-    };
 
     for (let i = 0; i < STREAM_POINTS.length; i++) {
       const p = STREAM_POINTS[i];
@@ -215,41 +210,23 @@ export class Water {
       const nx = -dz / len;
       const nz = dx / len;
       const width = streamWidth(p.t);
+      const atLip = i === STREAM_POINTS.length - 1;
       for (let a = 0; a < across; a++) {
-        const offset = (a / (across - 1) - 0.5) * width;
+        const f = a / (across - 1);
+        const offset = (f - 0.5) * width;
         const x = p.x + nx * offset;
         const z = p.z + nz * offset;
-        const arch = a === 1 ? 0.012 : 0;
-        positions.push(x, streamHeight(p.t) + 0.012 + arch, z);
-        uvs.push(a / (across - 1), p.t);
+        // The river is domed a touch, but its very last row is dead flat: it is
+        // the seam it shares with the fall, and any arch there would lift it off
+        // the sheet and draw a scalloped line across the brink.
+        const arch = !atLip && a === 1 ? 0.012 : 0;
+        const ruffle = atLip ? crestRuffle(f) : 0;
+        positions.push(x, streamHeight(p.t) + 0.012 + arch + ruffle, z);
+        uvs.push(f, p.t);
       }
     }
 
-    // Round the last hand-span of the stream over the sill. The surface follows
-    // a circular spillway: it starts flat, tips over the lip, and leaves the
-    // rock at exactly the angle the falling sheet begins with. No shelf, no
-    // crease, and no widening apron.
-    const endWidth = streamWidth(1);
-    // The lip fans out a touch as it turns over. The fall starts on that same
-    // width so it grows out of the crest, not from a narrower shelf.
-    const fallTopWidth = endWidth * 1.02;
-    const spillRadius = CREST_OUT / Math.sin(CREST_ANGLE);
-    for (let s = 1; s <= lipRows; s++) {
-      const t = s / lipRows;
-      const a = t * CREST_ANGLE;
-      const drift = spillRadius * Math.sin(a);
-      const drop = spillRadius * (1 - Math.cos(a));
-      const width = endWidth + (fallTopWidth - endWidth) * smoothstep(0, 1, t);
-      pushRow(
-        last.x + dirX * drift,
-        last.z + dirZ * drift,
-        streamHeight(1) + 0.012 - drop,
-        width,
-        1 + t * 0.16
-      );
-    }
-
-    const totalRows = STREAM_POINTS.length + lipRows;
+    const totalRows = STREAM_POINTS.length;
     for (let i = 0; i < totalRows - 1; i++) {
       for (let a = 0; a < across - 1; a++) {
         const i0 = i * across + a;
@@ -272,13 +249,14 @@ export class Water {
     stream.renderOrder = 3;
     this.stream = stream;
     this.group.add(stream);
-    // The exact point where the surface tips over the edge. The fall begins
-    // here — same point, same width, same tangent — so there is no step.
+    // Where the flat river ends and the sheet takes over. The fall owns the
+    // rounded crest now, so the two surfaces share one tangent edge instead of
+    // overlapping into a glassy shelf.
     this.crestTip = {
-      x: last.x + dirX * CREST_OUT,
-      z: last.z + dirZ * CREST_OUT,
-      y: streamHeight(1) + 0.012 - CREST_DROP,
-      width: fallTopWidth,
+      x: last.x,
+      z: last.z,
+      y: streamHeight(1) + 0.012,
+      width: streamWidth(1),
       dirX,
       dirZ,
     };
@@ -388,30 +366,46 @@ export class Water {
     const FALL_TIME = 1.08;
     const FLOW_SPEED = 0.95;
     const FALL_VY = FLOW_SPEED * Math.tan(CREST_ANGLE);
-    const startWidth = this.crestTip ? this.crestTip.width : streamWidth(1) * 1.02;
-    const startDrift = CREST_OUT;
-    this.crestSpillY = this.crestTip ? this.crestTip.y : WATERFALL_TOP.y + 0.012 - CREST_DROP;
+    const startX = this.crestTip ? this.crestTip.x : WATERFALL_TOP.x;
+    const startZ = this.crestTip ? this.crestTip.z : WATERFALL_TOP.z;
+    const startY = this.crestTip ? this.crestTip.y : WATERFALL_TOP.y + 0.012;
+    const startWidth = this.crestTip ? this.crestTip.width : streamWidth(1);
+    const crestRadius = CREST_OUT / Math.sin(CREST_ANGLE);
+    this.crestSpillY = startY - CREST_DROP;
     this.fallBottomY = this.crestSpillY - FALL_VY * FALL_TIME - 0.5 * GRAVITY * FALL_TIME * FALL_TIME;
-    this.fallDrift = startDrift + FLOW_SPEED * FALL_TIME;
+    this.fallDrift = CREST_OUT + FLOW_SPEED * FALL_TIME;
     const rows = this.lowPower ? 30 : 58;
+    const arcRows = this.lowPower ? 4 : 7;
+    const totalRows = arcRows + rows;
     const across = this.lowPower ? 5 : 11;
     const perpX = -WATERFALL_DIR.z;
     const perpZ = WATERFALL_DIR.x;
 
-    const sampleDrop = (u, widthScale = 1, outward = 0, timeScale = 1) => {
+    // The sheet carries the rounded crest itself. It starts on the stream's
+    // exact last row, rolls over the sill along the same circle, then flies the
+    // parabola the lip points along. One surface, one material, no overlap and
+    // no line where two meshes used to kiss.
+    const sampleDrop = (i, widthScale = 1, outward = 0, timeScale = 1) => {
+      if (i < arcRows) {
+        const a = (i / arcRows) * CREST_ANGLE;
+        const drift = crestRadius * Math.sin(a);
+        const drop = crestRadius * (1 - Math.cos(a));
+        return {
+          x: startX + WATERFALL_DIR.x * (drift + outward),
+          z: startZ + WATERFALL_DIR.z * (drift + outward),
+          y: startY - drop,
+          width: startWidth * widthScale * (1 + 0.02 * (i / arcRows)),
+        };
+      }
+      const u = (i - arcRows) / rows;
       const t = u * FALL_TIME * timeScale;
-      // Start exactly at the crest tip and fly the parabola the lip already
-      // points along, so the join is untraceable.
-      const drift = startDrift + FLOW_SPEED * t + outward;
-      // The lip bulges a fraction outward so the sheet clears the rim rock,
-      // but it must never rise above the crest: water leaves a lip downward.
-      const lipOut = 0.03 * (1 - smoothstep(0.0, 0.07, u));
+      const drift = CREST_OUT + FLOW_SPEED * t + outward;
       return {
-        x: WATERFALL_TOP.x + WATERFALL_DIR.x * (drift + lipOut),
-        z: WATERFALL_TOP.z + WATERFALL_DIR.z * (drift + lipOut),
+        x: startX + WATERFALL_DIR.x * drift,
+        z: startZ + WATERFALL_DIR.z * drift,
         y: this.crestSpillY - FALL_VY * t - 0.5 * GRAVITY * t * t,
         // A real sheet fans out gently as it accelerates.
-        width: startWidth * widthScale * (1.0 + 0.5 * u) * (1 + 0.03 * Math.sin(u * 12.0)),
+        width: startWidth * 1.02 * widthScale * (1.0 + 0.5 * u) * (1 + 0.03 * Math.sin(u * 12.0)),
       };
     };
 
@@ -419,32 +413,33 @@ export class Water {
       const positions = [];
       const uvs = [];
       const indices = [];
-      for (let i = 0; i <= rows; i++) {
-        const u = i / rows;
-        const p = sampleDrop(u, widthScale, outward, timeScale);
+      for (let i = 0; i <= totalRows; i++) {
+        const p = sampleDrop(i, widthScale, outward, timeScale);
+        // How far down the falling part we are: the crest roll stays flat.
+        const drop = clamp((i - arcRows) / rows, 0, 1);
         for (let a = 0; a < across; a++) {
           const f = a / (across - 1);
           const off = (f - 0.5) * p.width;
           // Both of these ease in after the seam so the first row is a perfect
           // rectangle sitting on the last row of the stream.
-          const opening = smoothstep(0, 0.05, u);
-          const bow = Math.cos((f - 0.5) * Math.PI) * 0.075 * bowScale * (1 - u * 0.3) * opening;
-          const edgeDrop = Math.pow((f - 0.5) * 2, 2) * 0.01 * (1 - u * 0.6) * opening;
+          const opening = smoothstep(0, 0.05, drop);
+          const bow = Math.cos((f - 0.5) * Math.PI) * 0.075 * bowScale * (1 - drop * 0.3) * opening;
+          const edgeDrop = Math.pow((f - 0.5) * 2, 2) * 0.01 * (1 - drop * 0.6) * opening;
           // Ragged sides: the sheet sloshes a little as it falls, so it never
           // reads as a cut rectangle.
           const ragged =
-            (Math.sin(u * 27.0 + f * 5.1 + 1.3) * 0.033 + Math.sin(u * 11.0 - f * 3.3) * 0.057) *
+            (Math.sin(drop * 27.0 + f * 5.1 + 1.3) * 0.033 + Math.sin(drop * 11.0 - f * 3.3) * 0.057) *
             opening *
-            (0.2 + u * 1.5);
+            (0.2 + drop * 1.5);
           positions.push(
             p.x + perpX * (off + ragged) + WATERFALL_DIR.x * bow,
-            p.y - edgeDrop,
+            p.y - edgeDrop + (i === 0 ? crestRuffle(f) : 0),
             p.z + perpZ * (off + ragged) + WATERFALL_DIR.z * bow
           );
-          uvs.push(f, u);
+          uvs.push(f, i / totalRows);
         }
       }
-      for (let i = 0; i < rows; i++) {
+      for (let i = 0; i < totalRows; i++) {
         for (let a = 0; a < across - 1; a++) {
           const i0 = i * across + a;
           const i1 = i * across + a + 1;

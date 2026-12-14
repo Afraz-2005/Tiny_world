@@ -7,11 +7,19 @@ export class Engine {
   constructor({ container, lowPower = false }) {
     this.container = container;
     this.lowPower = lowPower;
-    this.dprCap = lowPower ? 1.4 : 1.9;
+    // Phones and weak laptops are fill-rate bound, not vertex bound: the
+    // single biggest cost is the backbuffer. 1.15 on the low path still looks
+    // crisp on a small screen, and 1.5 on desktop keeps the painterly edges
+    // soft without paying for 4x the pixels of a retina panel.
+    this.dprCap = lowPower ? 1.15 : 1.5;
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, this.dprCap);
     this.frameTimes = [];
     this.qualityTimer = 0;
+    this.qualityStep = 0;
+    this.slowChecks = 0;
+    this.shadowFrame = 0;
     this.onPixelRatioChange = null;
+    this.onQualityStep = null;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !lowPower,
@@ -25,7 +33,12 @@ export class Engine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = lowPower ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    // Shadow casters barely move (only the sun does), so the map is refreshed
+    // every other frame instead of every frame. Nobody can see the difference
+    // in a soft evening shadow, and it halves the shadow pass.
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.domElement.classList.add('world-canvas');
     this.renderer.domElement.setAttribute('aria-label', 'A tiny floating island. Drag to orbit, scroll to zoom.');
     container.appendChild(this.renderer.domElement);
@@ -141,6 +154,12 @@ export class Engine {
   }
 
   render() {
+    // Refresh the sun's shadow map on alternate frames (every third on the low
+    // path). The scene is static apart from slow sun drift and the grass sway,
+    // so half-rate shadows are invisible but much cheaper.
+    const stride = this.lowPower ? 3 : 2;
+    this.shadowFrame = (this.shadowFrame + 1) % stride;
+    if (this.shadowFrame === 0) this.renderer.shadowMap.needsUpdate = true;
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -156,6 +175,17 @@ export class Engine {
       this.setPixelRatio(Math.max(1, this.pixelRatio - 0.3));
     } else if (avg < 0.0155 && this.pixelRatio < this.dprCap) {
       this.setPixelRatio(Math.min(this.dprCap, this.pixelRatio + 0.15));
+    }
+    // Still slow at 1x? Step the lighting quality down, one notch at a time.
+    if (avg > 0.042 && this.pixelRatio <= 1.01) {
+      this.slowChecks += 1;
+      if (this.slowChecks >= 2 && this.qualityStep < 2) {
+        this.qualityStep += 1;
+        this.slowChecks = 0;
+        if (this.onQualityStep) this.onQualityStep(this.qualityStep);
+      }
+    } else {
+      this.slowChecks = 0;
     }
     this.frameTimes.length = 0;
   }

@@ -194,20 +194,21 @@ export class Island {
     // overlaps the underside, so the rim reads as one solid piece of earth.
     const segments = this.lowPower ? 96 : 144;
     const random = mulberry32(ISLAND.seed + 211);
-    // More rows than before: the turf rolls over the lip, holds a dark band
-    // of soil, and only then gives way to rock. The extra rings let the
-    // vertex colours melt into one another instead of switching at a line.
+    // The first row is buried well inside the meadow and the second sits just
+    // above the terrain's cut edge at the same radius. That guarantees the
+    // skirt crosses the ground *inside* the rim, so the open edge of the terrain
+    // is always covered and no sky can flash between grass and rock.
     const rows = [
-      { r: 1.034, d: 0.15, kind: 'grass' },
-      { r: 1.024, d: 0.005, kind: 'grass' },
-      { r: 1.012, d: -0.17, kind: 'grass' },
-      { r: 1.003, d: -0.36, kind: 'soil', grassy: 0.28 },
-      { r: 0.997, d: -0.6, kind: 'soil', grassy: 0.14 },
-      { r: 0.991, d: -0.88, kind: 'soil' },
-      { r: 0.985, d: -1.2, kind: 'soil' },
-      { r: 0.978, d: -1.58, kind: 'rock' },
-      { r: 0.971, d: -2.0, kind: 'rock' },
-      { r: 0.963, d: -2.48, kind: 'rock' },
+      { r: 0.968, d: -0.12, kind: 'soil', under: true },
+      { r: 1.0, d: 0.03, kind: 'grass' },
+      { r: 1.016, d: -0.05, kind: 'grass' },
+      { r: 1.006, d: -0.26, kind: 'soil', grassy: 0.3 },
+      { r: 0.998, d: -0.52, kind: 'soil', grassy: 0.14 },
+      { r: 0.992, d: -0.86, kind: 'soil' },
+      { r: 0.986, d: -1.2, kind: 'soil' },
+      { r: 0.979, d: -1.58, kind: 'rock' },
+      { r: 0.972, d: -2.0, kind: 'rock' },
+      { r: 0.964, d: -2.48, kind: 'rock' },
     ];
     const positions = [];
     const colors = [];
@@ -223,12 +224,17 @@ export class Island {
         // Match the terrain's own edge wobble so the skirt hugs it exactly.
         const wobble = 1 + 0.0045 * Math.sin(a * 7 + 1.7) + 0.003 * Math.sin(a * 13 - 0.8);
         const rr = ISLAND.radius * row.r * wobble;
+        const x = Math.cos(a) * rr;
+        const z = Math.sin(a) * rr;
         const base = terrainHeight(
           Math.cos(a) * (ISLAND.radius - 0.02),
           Math.sin(a) * (ISLAND.radius - 0.02)
         );
-        const jag = ri === 0 ? 0 : (random() - 0.5) * (ri > 2 ? 0.16 : 0.05);
-        positions.push(Math.cos(a) * rr, base + row.d + jag, Math.sin(a) * rr);
+        // Buried rows follow the actual ground under the meadow, so they can
+        // never rise above it; outer rows hang from the edge height.
+        const y = row.under ? terrainHeight(x, z) + row.d : base + row.d;
+        const jag = ri < 2 ? 0 : (random() - 0.5) * (ri > 3 ? 0.16 : 0.05);
+        positions.push(x, y + jag, z);
         uvs.push((s / segments) * 5, 1 - Math.min(ri / 3, 1));
         const grassA = new THREE.Color('#89a860');
         const grassB = new THREE.Color('#6b8849');
@@ -406,22 +412,43 @@ export class Island {
       opacity: 0.75,
     });
 
+    // Height of the rocky cone at a given radius, using the same ring table as
+    // the underside. Crystals are then anchored to that surface: their body
+    // stays in the wall and only the tip glows past it. Previously they were
+    // dropped at arbitrary depths and could hang in open air under the island.
+    const surfaceY = (radius) => {
+      const t = clamp(radius / ISLAND.radius, 0, 1);
+      for (let ri = 2; ri < ROCK_RINGS.length - 1; ri++) {
+        const a = ROCK_RINGS[ri];
+        const b = ROCK_RINGS[ri + 1];
+        if (t <= a.r && t >= b.r) {
+          const k = (a.r - t) / (a.r - b.r);
+          return ISLAND.topY - lerp(a.d, b.d, k);
+        }
+      }
+      return ISLAND.topY - ROCK_RINGS[ROCK_RINGS.length - 1].d;
+    };
+
     for (let i = 0; i < 7; i++) {
       const a = random() * TAU_CONST;
       const rr = ISLAND.radius * (0.45 + random() * 0.35);
       const x = Math.cos(a) * rr;
       const z = Math.sin(a) * rr;
-      const y = ISLAND.topY - (1.8 + random() * 4.2);
-      const geo = new THREE.OctahedronGeometry(0.12 + random() * 0.2, 0);
-      geo.scale(0.7, 2.4 + random() * 1.6, 0.7);
+      const base = 0.12 + random() * 0.2;
+      const stretch = 2.4 + random() * 1.6;
+      const half = base * stretch;
+      const wall = surfaceY(rr);
+      const y = wall + half * 0.45;
+      const geo = new THREE.OctahedronGeometry(base, 0);
+      geo.scale(0.7, stretch, 0.7);
       geo.rotateZ((random() - 0.5) * 0.5);
       geo.translate(x, y, z);
       geos.push(geo);
 
       const sprite = new THREE.Sprite(glowMat.clone());
-      sprite.position.set(x, y, z);
-      sprite.scale.setScalar(0.8 + random() * 0.6);
-      sprite.material.opacity = 0.32 + random() * 0.25;
+      sprite.position.set(x, wall - 0.04, z);
+      sprite.scale.setScalar(0.34 + random() * 0.26);
+      sprite.material.opacity = 0.36 + random() * 0.22;
       this.group.add(sprite);
     }
     const merged = mergeGeometries(geos, false);

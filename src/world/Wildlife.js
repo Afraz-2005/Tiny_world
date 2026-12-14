@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { terrainHeight } from './heightfield.js';
 import { GROVE, POND, VILLAGE, OLD_OAK } from './Layout.js';
 import { mulberry32, clamp, smoothstep, TAU } from '../utils/math.js';
+import { batchStaticGroup } from '../utils/batchStatic.js';
 
 const BIRD_BODY_MAT = new THREE.MeshStandardMaterial({
   color: '#565248',
@@ -141,6 +142,7 @@ class Bird {
     const body = new THREE.Mesh(new THREE.SphereGeometry(1, 9, 7), BIRD_BODY_MAT);
     body.scale.set(0.052, 0.054, 0.19);
     body.position.z = 0.005;
+    body.userData.dynamic = true;
     this.group.add(body);
     this.body = body;
 
@@ -171,12 +173,14 @@ class Bird {
 
     const tail = new THREE.Mesh(tailGeometry(), BIRD_WING_MAT);
     tail.position.z = 0.01;
+    tail.userData.dynamic = true;
     this.group.add(tail);
     this.tail = tail;
 
     this.wings = [];
     for (const side of [-1, 1]) {
       const shoulder = new THREE.Group();
+      shoulder.userData.dynamic = true;
       shoulder.position.set(side * 0.03, 0.026, 0.025);
       const inner = new THREE.Mesh(innerWingGeometry(side), BIRD_WING_MAT);
       shoulder.add(inner);
@@ -187,6 +191,7 @@ class Bird {
       shoulder.add(covert);
 
       const wrist = new THREE.Group();
+      wrist.userData.dynamic = true;
       wrist.position.set(side * 0.19, 0, 0.0);
       const outer = new THREE.Mesh(outerWingGeometry(side), BIRD_WING_MAT);
       wrist.add(outer);
@@ -275,6 +280,7 @@ export class Wildlife {
           ...flock,
           scale: i === 0 ? 1.15 : 0.9 + this.random() * 0.25,
         });
+        batchStaticGroup(bird.group);
         this.birdGroup.add(bird.group);
         this.birds.push({ bird, lane: i });
       }

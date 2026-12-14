@@ -1015,6 +1015,12 @@ export function waterfallFoamTexture() {
 
   const tex = textureFrom(canvas, { repeat: true });
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  // The foam sheet scrolls fast across a curving ribbon, so the mip chain
+  // samples badly (a low mip turned into a flat rectangular patch over the
+  // fall). The texture is only ever seen close to camera, so a single crisp
+  // level is both cleaner and cheaper on low-end GPUs.
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
   cache.set('fall-foam', tex);
   return tex;
 }

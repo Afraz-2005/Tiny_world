@@ -20,15 +20,57 @@ import { WEATHERS } from './world/Layout.js';
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
 
 function detectLowPower() {
+  // ?quality=low / ?quality=high lets anyone (or a link) force a path.
+  const forced = new URLSearchParams(window.location.search).get('quality');
+  if (forced === 'low') return true;
+  if (forced === 'high') return false;
+
   const ua = navigator.userAgent || '';
   const mobile = /Android|iPhone|iPad|iPod|Mobile|Silk/i.test(ua);
   const cores = navigator.hardwareConcurrency || 8;
   const memory = navigator.deviceMemory || 8;
   const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  return mobile || cores <= 4 || memory <= 4 || reduced;
+
+  // Core count and RAM lie on cheap laptops with integrated graphics, so read
+  // the GPU string too. Only clearly weak families are flagged: modern Intel
+  // Arc/Iris and Adreno 6xx+ are left on the full path.
+  let weakGpu = false;
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+    if (gl) {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const gpu = String((ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) || '');
+      weakGpu =
+        /intel.*(hd|uhd) graphics|mali-(4|t[0-9])|powervr|adreno [1-5][0-9][0-9]|swiftshader|llvmpipe|microsoft basic render/i.test(
+          gpu
+        );
+      const lose = gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
+    }
+  } catch {
+    /* WebGL probing must never block the boot. */
+  }
+
+  return mobile || cores <= 4 || memory <= 4 || reduced || weakGpu;
 }
 
 const lowPower = detectLowPower();
+
+// Props smaller than a fist do not need to cast a shadow. Their casters would
+// cost one draw call each in the shadow pass for a shadow nobody can see, and
+// the village alone carries hundreds of them.
+function trimSmallShadowCasters(root) {
+  root.traverse((o) => {
+    if (!o.isMesh || o.isInstancedMesh || !o.castShadow) return;
+    const geo = o.geometry;
+    if (!geo) return;
+    if (!geo.boundingSphere) geo.computeBoundingSphere();
+    const r = geo.boundingSphere ? geo.boundingSphere.radius : 0;
+    const s = Math.max(o.scale.x, o.scale.y, o.scale.z);
+    if (r * s > 0 && r * s < 0.3) o.castShadow = false;
+  });
+}
 
 let engine;
 let terrain;
@@ -246,6 +288,16 @@ async function boot() {
       wildlife.setPixelRatio(ratio);
       if (atmosphere) atmosphere.starMaterial.uniforms.uPixelRatio.value = ratio;
     };
+
+    // If the device is still slow at 1x, trim the shadow cost rather than the
+    // artwork. Two gentle steps, then leave it alone.
+    engine.onQualityStep = (step) => {
+      if (!atmosphere) return;
+      if (step === 1) atmosphere.setShadowQuality(1024);
+      else if (step === 2) atmosphere.setShadowQuality(512);
+    };
+
+    trimSmallShadowCasters(engine.scene);
 
     ui.setRelicItems(collectibles.getData());
     ui.setWeather('sunny');
